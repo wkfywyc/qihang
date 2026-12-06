@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Qihang
+Name[zh_CN]=启航地
+GenericName=AI Tools Workbench
+GenericName[zh_CN]=AI 工具统一工作台
+Comment=One workbench for local AI apps and developer consoles
+Comment[zh_CN]=本机 AI 工具与开放平台统一工作台
+Exec=qihang
+TryExec=qihang
+Terminal=false
+Categories=Development;Utility;
+Keywords=AI;LLM;Agent;
+StartupNotify=true

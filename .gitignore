@@ -1,0 +1,20 @@
+# binaries / build output
+/build/bin/
+/build/dist/
+*.exe
+*.AppImage
+*.deb
+frontend/dist/wailsjs/
+
+# go
+/go.sumLocal
+/vendor/
+
+# editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# local runtime data (never commit)
+*.lock

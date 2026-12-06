@@ -1,0 +1,275 @@
+//go:build linux
+
+package browser
+
+/*
+#include <stdlib.h>
+#include <string.h>
+#include <gtk/gtk.h>
+#include <webkit2/webkit.h>
+
+// Defined by //export in browser_linux.go. Declared here explicitly so the C
+// half compiles cleanly under C99 (no implicit function declarations).
+extern int  qihangGoDecidePolicy(char* uri, char* base);
+extern void qihangGoOpenExternal(char* uri);
+extern void qihangGoWindowClosed(char* id);
+extern void qihangGoWindowReady(void* win, char* id);
+
+typedef struct {
+    char *title, *url, *base, *userDataDir, *id;
+    char *externalLabel, *minLabel, *closeLabel, *guard, *theme;
+} BrowserArgs;
+
+static void free_args(BrowserArgs *a) {
+    if (!a) return;
+    free(a->title); free(a->url); free(a->base); free(a->userDataDir); free(a->id);
+    free(a->externalLabel); free(a->minLabel); free(a->closeLabel); free(a->guard);
+    free(a->theme);
+    free(a);
+}
+
+/* GTK 3.16 deprecated gtk_widget_override_* but still ships them through
+   3.24; using them here avoids CssProvider lifetime bookkeeping for a bar
+   that is rebuilt on every appearance switch anyway. */
+static void set_child_fg(GtkWidget *w, gpointer data) {
+    gtk_widget_override_color(w, GTK_STATE_FLAG_NORMAL, (const GdkRGBA *)data);
+}
+
+static void apply_theme(GtkWidget *win, const char *theme) {
+    GtkWidget *bar = GTK_WIDGET(g_object_get_data(G_OBJECT(win), "qihang-bar"));
+    if (!bar) return;
+    GdkRGBA bg, fg;
+    if (theme && strcmp(theme, "light") == 0) {
+        gdk_rgba_parse(&bg, "#f3f5f9");
+        gdk_rgba_parse(&fg, "#1c2028");
+    } else {
+        gdk_rgba_parse(&bg, "#191c23");
+        gdk_rgba_parse(&fg, "#e6e9ef");
+    }
+    gtk_widget_override_background_color(bar, GTK_STATE_FLAG_NORMAL, &bg);
+    gtk_container_foreach(GTK_CONTAINER(bar), set_child_fg, &fg);
+}
+
+static void on_min_clicked(GtkButton *b, gpointer data) {
+    (void)b;
+    gtk_window_iconify(GTK_WINDOW(data));
+}
+
+static void on_close_clicked(GtkButton *b, gpointer data) {
+    (void)b;
+    gtk_widget_destroy(GTK_WIDGET(data));
+}
+
+static void on_external_clicked(GtkButton *b, gpointer data) {
+    (void)b;
+    GtkWidget *win = GTK_WIDGET(data);
+    WebKitWebView *wv = WEBKIT_WEB_VIEW(g_object_get_data(G_OBJECT(win), "qihang-wv"));
+    const char *uri = wv ? webkit_web_view_get_uri(wv) : NULL;
+    if (!uri) uri = (const char *)g_object_get_data(G_OBJECT(win), "qihang-base");
+    if (uri) qihangGoOpenExternal((char *)uri);
+}
+
+static void on_destroy(GtkWidget *w, gpointer data) {
+    (void)data;
+    char *id = (char *)g_object_get_data(G_OBJECT(w), "qihang-id");
+    if (id) qihangGoWindowClosed(id);
+}
+
+// WebKitGTK's equivalent of WebView2 NewWindowRequested: decide-policy with
+// type NEW_WINDOW_ACTION decides every popup before it can appear.
+static gboolean on_decide_policy(WebKitWebView *wv, WebKitPolicyDecision *decision,
+                                 WebKitPolicyDecisionType type, gpointer data) {
+    if (type != WEBKIT_POLICY_DECISION_TYPE_NEW_WINDOW_ACTION) return FALSE;
+    WebKitNavigationPolicyDecision *nd = WEBKIT_NAVIGATION_POLICY_DECISION(decision);
+    WebKitURIRequest *req = webkit_navigation_policy_decision_get_request(nd);
+    const char *uri = webkit_uri_request_get_uri(req);
+    const char *base = (const char *)g_object_get_data(G_OBJECT(data), "qihang-base");
+    int action = qihangGoDecidePolicy((char *)uri, (char *)(base ? base : ""));
+    webkit_policy_decision_ignore(decision);          // never spawn a bare popup
+    if (action == 1) {
+        gtk_show_uri_on_window(GTK_WINDOW(data), uri, GDK_CURRENT_TIME, NULL);
+    } else if (action == 2) {
+        webkit_web_view_load_uri(wv, uri);            // same-site: current window
+    }
+    return TRUE;
+}
+
+static GtkWidget *on_create(WebKitWebView *wv, WebKitNavigationAction *action, gpointer data) {
+    (void)wv; (void)action; (void)data;
+    return NULL; // handled by on_decide_policy
+}
+
+static void *create_window_impl(BrowserArgs *a) {
+    // GTK is already initialised by the Wails workbench window; all widget
+    // calls run on that GTK main loop via g_idle_add.
+
+    GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    gtk_window_set_decorated(GTK_WINDOW(win), FALSE);
+    gtk_window_set_default_size(GTK_WINDOW(win), 1180, 820);
+    gtk_window_set_title(GTK_WINDOW(win), a->title);
+    gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
+
+    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    gtk_widget_set_size_request(bar, -1, 32);
+    gtk_widget_set_name(bar, "qihang-titlebar");
+
+    GtkWidget *label = gtk_label_new(a->title);
+    gtk_label_set_xalign(GTK_LABEL(label), 0.0);
+    gtk_widget_set_margin_start(label, 12);
+    gtk_box_pack_start(GTK_BOX(bar), label, TRUE, TRUE, 0);
+
+    GtkWidget *extBtn = gtk_button_new_with_label(a->externalLabel);
+    GtkWidget *minBtn = gtk_button_new_with_label(a->minLabel);
+    GtkWidget *closeBtn = gtk_button_new_with_label(a->closeLabel);
+    gtk_widget_set_size_request(minBtn, 90, -1);
+    gtk_widget_set_size_request(closeBtn, 80, -1);
+    gtk_box_pack_start(GTK_BOX(bar), extBtn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(bar), minBtn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(bar), closeBtn, FALSE, FALSE, 0);
+
+    // Dedicated, persistent cookie jar shared by all platform windows.
+    WebKitWebsiteDataManager *mgr = webkit_website_data_manager_new(
+        "base-data-directory", a->userDataDir,
+        "base-cache-directory", a->userDataDir, NULL);
+    WebKitWebContext *ctx = webkit_web_context_new_with_website_data_manager(mgr);
+    g_object_unref(mgr);
+
+    WebKitUserContentManager *ucm = webkit_user_content_manager_new();
+    WebKitUserScript *script = webkit_user_script_new(
+        a->guard, WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES,
+        WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START, NULL, NULL);
+    webkit_user_content_manager_add_script(ucm, script);
+    webkit_user_script_unref(script);
+
+    GtkWidget *wv = GTK_WIDGET(g_object_new(WEBKIT_TYPE_WEB_VIEW,
+        "web-context", ctx,
+        "user-content-manager", ucm, NULL));
+    // g_object_new takes its own references via the construction properties.
+    g_object_unref(ctx);
+    g_object_unref(ucm);
+
+    GtkWidget *scrolled = gtk_scrolled_window_new(NULL, NULL);
+    gtk_container_add(GTK_CONTAINER(scrolled), wv);
+    gtk_box_pack_start(GTK_BOX(box), bar, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(box), scrolled, TRUE, TRUE, 0);
+    gtk_container_add(GTK_CONTAINER(win), box);
+
+    g_object_set_data_full(G_OBJECT(win), "qihang-id", strdup(a->id), free);
+    g_object_set_data_full(G_OBJECT(win), "qihang-base", strdup(a->base), free);
+    g_object_set_data(G_OBJECT(win), "qihang-wv", wv);
+    g_object_set_data(G_OBJECT(win), "qihang-bar", bar);
+    g_object_set_data(G_OBJECT(win), "qihang-label", label);
+    g_object_set_data(G_OBJECT(win), "qihang-ext", extBtn);
+    g_object_set_data(G_OBJECT(win), "qihang-min", minBtn);
+    g_object_set_data(G_OBJECT(win), "qihang-close-btn", closeBtn);
+
+    g_signal_connect(extBtn, "clicked", G_CALLBACK(on_external_clicked), win);
+    g_signal_connect(minBtn, "clicked", G_CALLBACK(on_min_clicked), win);
+    g_signal_connect(closeBtn, "clicked", G_CALLBACK(on_close_clicked), win);
+    g_signal_connect(win, "destroy", G_CALLBACK(on_destroy), NULL);
+    g_signal_connect(wv, "decide-policy", G_CALLBACK(on_decide_policy), win);
+    g_signal_connect(wv, "create", G_CALLBACK(on_create), win);
+
+    webkit_web_view_load_uri(WEBKIT_WEB_VIEW(wv), a->url);
+    apply_theme(win, a->theme);
+    gtk_widget_show_all(win);
+    return (void *)win;
+}
+
+static gboolean create_idle(gpointer data) {
+    BrowserArgs *a = (BrowserArgs *)data;
+    void *win = create_window_impl(a);
+    qihangGoWindowReady(win, a->id);
+    free_args(a);
+    return G_SOURCE_REMOVE;
+}
+
+void qihang_browser_new_async(char *title, char *url, char *base,
+                              char *userDataDir, char *id,
+                              char *externalLabel, char *minLabel,
+                              char *closeLabel, char *guard, char *theme) {
+    BrowserArgs *a = (BrowserArgs *)calloc(1, sizeof(BrowserArgs));
+    a->title = strdup(title); a->url = strdup(url); a->base = strdup(base);
+    a->userDataDir = strdup(userDataDir); a->id = strdup(id);
+    a->externalLabel = strdup(externalLabel); a->minLabel = strdup(minLabel);
+    a->closeLabel = strdup(closeLabel); a->guard = strdup(guard);
+    a->theme = strdup(theme ? theme : "dark");
+    g_idle_add(create_idle, a);
+}
+
+typedef struct { void *win; int action; } WinAction;
+
+static gboolean win_action_idle(gpointer data) {
+    WinAction *wa = (WinAction *)data;
+    if (wa->win) {
+        if (wa->action == 0) gtk_window_present(GTK_WINDOW(wa->win));
+        else gtk_widget_destroy(GTK_WIDGET(wa->win));
+    }
+    free(wa);
+    return G_SOURCE_REMOVE;
+}
+
+void qihang_browser_focus_async(void *win) {
+    WinAction *wa = (WinAction *)calloc(1, sizeof(WinAction));
+    wa->win = win; wa->action = 0;
+    g_idle_add(win_action_idle, wa);
+}
+
+void qihang_browser_close_async(void *win) {
+    WinAction *wa = (WinAction *)calloc(1, sizeof(WinAction));
+    wa->win = win; wa->action = 1;
+    g_idle_add(win_action_idle, wa);
+}
+
+typedef struct { void *win; char *theme; } ThemeAction;
+
+static gboolean theme_idle(gpointer data) {
+    ThemeAction *a = (ThemeAction *)data;
+    if (a->win) apply_theme(GTK_WIDGET(a->win), a->theme);
+    free(a->theme);
+    free(a);
+    return G_SOURCE_REMOVE;
+}
+
+void qihang_browser_apply_theme_async(void *win, char *theme) {
+    ThemeAction *a = (ThemeAction *)calloc(1, sizeof(ThemeAction));
+    a->win = win;
+    a->theme = strdup(theme ? theme : "dark");
+    g_idle_add(theme_idle, a);
+}
+
+typedef struct { void *win; char *title, *ext, *min, *close; } LangAction;
+
+static gboolean lang_idle(gpointer data) {
+    LangAction *a = (LangAction *)data;
+    if (a->win) {
+        GtkWidget *win = GTK_WIDGET(a->win);
+        GtkWidget *label = GTK_WIDGET(g_object_get_data(G_OBJECT(win), "qihang-label"));
+        GtkWidget *ext   = GTK_WIDGET(g_object_get_data(G_OBJECT(win), "qihang-ext"));
+        GtkWidget *min   = GTK_WIDGET(g_object_get_data(G_OBJECT(win), "qihang-min"));
+        GtkWidget *close = GTK_WIDGET(g_object_get_data(G_OBJECT(win), "qihang-close-btn"));
+        if (label) gtk_label_set_text(GTK_LABEL(label), a->title);
+        if (ext)   gtk_button_set_label(GTK_BUTTON(ext), a->ext);
+        if (min)   gtk_button_set_label(GTK_BUTTON(min), a->min);
+        if (close) gtk_button_set_label(GTK_BUTTON(close), a->close);
+        gtk_window_set_title(GTK_WINDOW(win), a->title);
+    }
+    free(a->title); free(a->ext); free(a->min); free(a->close);
+    free(a);
+    return G_SOURCE_REMOVE;
+}
+
+void qihang_browser_apply_lang_async(void *win, char *title,
+                                     char *externalLabel, char *minLabel,
+                                     char *closeLabel) {
+    LangAction *a = (LangAction *)calloc(1, sizeof(LangAction));
+    a->win = win;
+    a->title = strdup(title ? title : "Qihang");
+    a->ext = strdup(externalLabel ? externalLabel : "Open externally");
+    a->min = strdup(minLabel ? minLabel : "Minimise");
+    a->close = strdup(closeLabel ? closeLabel : "Close");
+    g_idle_add(lang_idle, a);
+}
+*/
+import "C"

@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>qihang</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <!-- Self-drawn 32px title bar for the frameless Wails window. -->
+  <header id="titlebar">
+    <div class="brand">
+      <span class="dot"></span>
+      <strong data-i18n="app.title"></strong>
+      <span class="sub" data-i18n="app.subtitle"></span>
+    </div>
+    <div class="win-actions">
+      <button id="win-min" type="button" title="" data-i18n-title="browser.minimize">─</button>
+      <button id="win-close" type="button" title="" data-i18n-title="browser.close">×</button>
+    </div>
+  </header>
+
+  <nav id="tabs">
+    <button class="tab active" data-tab="apps" data-i18n="tab.apps"></button>
+    <button class="tab" data-tab="platforms" data-i18n="tab.platforms"></button>
+  </nav>
+
+  <main>
+    <section id="panel-apps" class="panel active">
+      <div class="toolbar">
+        <button class="tool" id="btn-add-apps" data-i18n="apps.add"></button>
+        <button class="tool" id="btn-rescan" data-i18n="apps.refresh"></button>
+        <button class="tool" id="btn-restore" data-i18n="apps.restoreHidden"></button>
+        <button class="tool" id="btn-datadir" data-i18n="apps.openDataDir"></button>
+        <span class="hint" data-i18n="apps.dropHint"></span>
+      </div>
+      <div class="hint right" data-i18n="apps.rightClickHint"></div>
+      <div id="apps-grid" class="grid"></div>
+      <div id="apps-empty" class="empty" data-i18n="apps.empty"></div>
+    </section>
+
+    <section id="panel-platforms" class="panel">
+      <div class="toolbar">
+        <button class="tool" id="btn-add-platform" data-i18n="platforms.add"></button>
+        <button class="tool" id="btn-reload-platforms" data-i18n="platforms.refresh"></button>
+        <span class="hint" data-i18n="platforms.fileHint"></span>
+      </div>
+      <div class="hint right" data-i18n="apps.rightClickHint"></div>
+      <div id="platform-groups"></div>
+    </section>
+  </main>
+
+  <!-- Bottom-right control strip: the settings gear lives here, not in a tab. -->
+  <footer id="statusbar">
+    <span id="status-text" data-i18n="status.ready"></span>
+    <span id="counts"></span>
+    <span class="status-actions">
+      <button id="btn-quick-theme" type="button" class="status-btn" title="" data-i18n-title="status.quickTheme">☾</button>
+      <button id="btn-search" type="button" class="status-btn" title="" data-i18n-title="status.search">⌕</button>
+      <button id="btn-windows" type="button" class="status-btn" data-i18n="status.windows"></button>
+      <button id="btn-settings" type="button" class="status-btn gear" title="" data-i18n-title="status.settings">⚙</button>
+    </span>
+  </footer>
+
+  <!-- Settings drawer -->
+  <div id="drawer-overlay" class="overlay hidden"></div>
+  <aside id="drawer" class="drawer hidden" aria-hidden="true">
+    <div class="drawer-head">
+      <strong data-i18n="drawer.title"></strong>
+      <button id="drawer-close" type="button" class="icon-btn" title="" data-i18n-title="drawer.close">×</button>
+    </div>
+    <div class="drawer-body">
+      <section class="drawer-section">
+        <h4 data-i18n="drawer.appearance"></h4>
+        <div class="field-row">
+          <label data-i18n="settings.language"></label>
+          <select id="lang-select">
+            <option value="" data-i18n="settings.followSystem"></option>
+            <option value="zh-CN" data-i18n="settings.zhCN"></option>
+            <option value="en" data-i18n="settings.en"></option>
+          </select>
+        </div>
+        <div class="field-row">
+          <label data-i18n="settings.theme"></label>
+          <select id="theme-select">
+            <option value="" data-i18n="settings.themeFollow"></option>
+            <option value="dark" data-i18n="settings.themeDark"></option>
+            <option value="light" data-i18n="settings.themeLight"></option>
+          </select>
+        </div>
+        <p class="note" data-i18n="settings.themeHint"></p>
+        <p class="note" data-i18n="settings.note"></p>
+      </section>
+
+      <section class="drawer-section">
+        <h4 data-i18n="drawer.search"></h4>
+        <p class="note" id="drawer-search-hint"></p>
+        <button class="tool" id="btn-open-search" data-i18n="search.title"></button>
+      </section>
+
+      <section class="drawer-section">
+        <h4 data-i18n="drawer.windows"></h4>
+        <div id="drawer-windows"></div>
+        <div class="drawer-actions">
+          <button class="tool" id="btn-close-all-windows" data-i18n="drawer.windows.closeAll"></button>
+        </div>
+      </section>
+
+      <section class="drawer-section">
+        <h4 data-i18n="drawer.rules"></h4>
+        <p class="note" data-i18n="drawer.rules.hint"></p>
+        <p class="note" id="drawer-rule-stats"></p>
+        <p class="note" id="drawer-rule-sources"></p>
+        <div id="drawer-keywords" class="chips"></div>
+        <div class="field-row">
+          <input id="keyword-input" type="text" placeholder="" />
+          <button class="tool" id="btn-add-keyword" data-i18n="drawer.rules.add"></button>
+          <button class="tool" id="btn-rescan-2" data-i18n="drawer.rules.rescan"></button>
+        </div>
+      </section>
+
+      <section class="drawer-section">
+        <h4 data-i18n="drawer.data"></h4>
+        <p class="note" id="settings-data-dir"></p>
+        <p class="note" data-i18n="drawer.data.hint"></p>
+        <div class="drawer-actions wrap">
+          <button class="tool" id="btn-datadir-2" data-i18n="drawer.data.openDir"></button>
+          <button class="tool" id="btn-refresh-icons" data-i18n="drawer.data.refreshIcons"></button>
+          <button class="tool" id="btn-reset-platforms" data-i18n="drawer.data.resetPlatforms"></button>
+          <button class="tool" id="btn-copy-diag" data-i18n="drawer.data.copyDiag"></button>
+        </div>
+      </section>
+
+      <section class="drawer-section">
+        <h4 data-i18n="drawer.about"></h4>
+        <p class="note" id="drawer-version"></p>
+        <p class="note disclaimer" data-i18n="drawer.about.disclaimer"></p>
+        <p class="note disclaimer" data-i18n="settings.disclaimer"></p>
+      </section>
+    </div>
+  </aside>
+
+  <!-- Ctrl+K command palette -->
+  <div id="palette" class="palette-layer hidden">
+    <div class="palette">
+      <div class="palette-head">
+        <strong data-i18n="search.title"></strong>
+        <span class="hint" data-i18n="search.hint"></span>
+      </div>
+      <input id="palette-input" type="text" placeholder="" autocomplete="off" />
+      <div id="palette-results"></div>
+    </div>
+  </div>
+
+  <!-- Custom icon dialog (contains its own unofficial-affiliation notice) -->
+  <div id="icon-layer" class="modal-layer hidden">
+    <div class="modal icon-modal">
+      <div class="modal-head">
+        <h3 id="icon-title"></h3>
+        <button id="icon-close" type="button" class="icon-btn" title="" data-i18n-title="drawer.close">×</button>
+      </div>
+      <div class="icon-body">
+        <div id="icon-preview" class="icon-preview"></div>
+        <div class="icon-options">
+          <label class="field-label" data-i18n="icon.preview"></label>
+          <button class="tool wide" id="icon-official"></button>
+          <p class="note" id="icon-official-hint"></p>
+          <button class="tool wide" id="icon-from-file" data-i18n="icon.fromFile"></button>
+          <p class="note" data-i18n="icon.fileHint"></p>
+          <button class="tool wide" id="icon-reset" data-i18n="icon.reset"></button>
+        </div>
+      </div>
+      <p class="note disclaimer icon-disclaimer" data-i18n="icon.disclaimer"></p>
+      <div class="modal-actions">
+        <button class="tool" id="icon-done" data-i18n="drawer.close"></button>
+      </div>
+    </div>
+  </div>
+
+  <div id="context-menu" class="context-menu hidden"></div>
+  <div id="modal-layer" class="modal-layer hidden"></div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

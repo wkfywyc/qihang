@@ -1,0 +1,180 @@
+export namespace model {
+	
+	export class AppInfo {
+	    id: string;
+	    name: string;
+	    path: string;
+	    target?: string;
+	    args?: string;
+	    workDir?: string;
+	    iconData?: string;
+	    iconHint?: string;
+	    source: string;
+	    addedAt: number;
+	    isManual: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new AppInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.path = source["path"];
+	        this.target = source["target"];
+	        this.args = source["args"];
+	        this.workDir = source["workDir"];
+	        this.iconData = source["iconData"];
+	        this.iconHint = source["iconHint"];
+	        this.source = source["source"];
+	        this.addedAt = source["addedAt"];
+	        this.isManual = source["isManual"];
+	    }
+	}
+	export class Platform {
+	    id: string;
+	    nameKey: string;
+	    url: string;
+	    color: string;
+	    category: string;
+	    name?: string;
+	    iconData?: string;
+	    statusKey?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Platform(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.nameKey = source["nameKey"];
+	        this.url = source["url"];
+	        this.color = source["color"];
+	        this.category = source["category"];
+	        this.name = source["name"];
+	        this.iconData = source["iconData"];
+	        this.statusKey = source["statusKey"];
+	    }
+	}
+	export class Bootstrap {
+	    lang: string;
+	    langPreference: string;
+	    theme: string;
+	    ruleCount: number;
+	    strings: Record<string, string>;
+	    apps: AppInfo[];
+	    platforms: Platform[];
+	    categories: string[];
+	    appDataDir: string;
+	    extraKeywords: string[];
+	    sources: Record<string, number>;
+	    scanned: number;
+	    lastScanAt: number;
+	    lastScanMs: number;
+	    version: string;
+	    goVersion: string;
+	    wailsVersion: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Bootstrap(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.lang = source["lang"];
+	        this.langPreference = source["langPreference"];
+	        this.theme = source["theme"];
+	        this.ruleCount = source["ruleCount"];
+	        this.strings = source["strings"];
+	        this.apps = this.convertValues(source["apps"], AppInfo);
+	        this.platforms = this.convertValues(source["platforms"], Platform);
+	        this.categories = source["categories"];
+	        this.appDataDir = source["appDataDir"];
+	        this.extraKeywords = source["extraKeywords"];
+	        this.sources = source["sources"];
+	        this.scanned = source["scanned"];
+	        this.lastScanAt = source["lastScanAt"];
+	        this.lastScanMs = source["lastScanMs"];
+	        this.version = source["version"];
+	        this.goVersion = source["goVersion"];
+	        this.wailsVersion = source["wailsVersion"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class Diagnostics {
+	    appVersion: string;
+	    goVersion: string;
+	    wailsVersion: string;
+	    platform: string;
+	    lang: string;
+	    theme: string;
+	    appDataDir: string;
+	    webViewDataDir: string;
+	    appCount: number;
+	    platformCount: number;
+	    openWindows: number;
+	    hiddenCount: number;
+	    sources: Record<string, number>;
+	    lastScanAt: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Diagnostics(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.appVersion = source["appVersion"];
+	        this.goVersion = source["goVersion"];
+	        this.wailsVersion = source["wailsVersion"];
+	        this.platform = source["platform"];
+	        this.lang = source["lang"];
+	        this.theme = source["theme"];
+	        this.appDataDir = source["appDataDir"];
+	        this.webViewDataDir = source["webViewDataDir"];
+	        this.appCount = source["appCount"];
+	        this.platformCount = source["platformCount"];
+	        this.openWindows = source["openWindows"];
+	        this.hiddenCount = source["hiddenCount"];
+	        this.sources = source["sources"];
+	        this.lastScanAt = source["lastScanAt"];
+	    }
+	}
+	
+	export class WindowInfo {
+	    id: string;
+	    name: string;
+	    url: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new WindowInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.url = source["url"];
+	    }
+	}
+
+}
+

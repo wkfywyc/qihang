@@ -1,0 +1,19 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "qihang",
+  "outputfilename": "qihang",
+  "frontend:install": "",
+  "frontend:build": "",
+  "frontend:dist": "./frontend/dist",
+  "author": {
+    "name": "qihang contributors",
+    "email": "noreply@example.com"
+  },
+  "info": {
+    "companyName": "qihang",
+    "productName": "启航地",
+    "productVersion": "1.0.0",
+    "copyright": "MIT",
+    "comments": "Personal self-use AI workbench. Not affiliated with any listed platform."
+  }
+}
