@@ -1,3 +1,5 @@
+package main
+
 // ---------------------------------------------------------------- appearance
 //
 // The ten presets live in internal/model/material.go as the single source of

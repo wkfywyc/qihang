@@ -5,159 +5,211 @@
 export function AddDropped(arg1) {
   return window['go']['main']['App']['AddDropped'](arg1);
 }
+
 export function AddFiles() {
   return window['go']['main']['App']['AddFiles']();
 }
+
 export function AddPlatform(arg1, arg2, arg3) {
   return window['go']['main']['App']['AddPlatform'](arg1, arg2, arg3);
 }
+
 export function Bootstrap() {
   return window['go']['main']['App']['Bootstrap']();
 }
+
 export function ClearCustomIcon(arg1) {
   return window['go']['main']['App']['ClearCustomIcon'](arg1);
 }
+
 export function CloseAllWindows() {
   return window['go']['main']['App']['CloseAllWindows']();
 }
+
 export function CloseWindow(arg1) {
   return window['go']['main']['App']['CloseWindow'](arg1);
 }
+
 export function Diagnostics() {
   return window['go']['main']['App']['Diagnostics']();
 }
+
 export function ExportConfig() {
   return window['go']['main']['App']['ExportConfig']();
 }
+
 export function FetchOfficialIcon(arg1) {
   return window['go']['main']['App']['FetchOfficialIcon'](arg1);
 }
+
 export function FocusWindow(arg1) {
   return window['go']['main']['App']['FocusWindow'](arg1);
 }
+
 export function GetAppearance(arg1) {
   return window['go']['main']['App']['GetAppearance'](arg1);
 }
+
 export function GetApps() {
   return window['go']['main']['App']['GetApps']();
 }
+
 export function GetAutoStart() {
   return window['go']['main']['App']['GetAutoStart']();
 }
+
 export function GetBackdropCapable() {
   return window['go']['main']['App']['GetBackdropCapable']();
 }
+
 export function GetFloatAppearance(arg1) {
   return window['go']['main']['App']['GetFloatAppearance'](arg1);
 }
+
 export function GetFloatAutoShow() {
   return window['go']['main']['App']['GetFloatAutoShow']();
 }
+
 export function GetFloatOpen() {
   return window['go']['main']['App']['GetFloatOpen']();
 }
+
 export function GetHotkey() {
   return window['go']['main']['App']['GetHotkey']();
 }
+
 export function GetMatchReasons() {
   return window['go']['main']['App']['GetMatchReasons']();
 }
+
 export function GetPlatformStatuses() {
   return window['go']['main']['App']['GetPlatformStatuses']();
 }
+
 export function GetPlatforms() {
   return window['go']['main']['App']['GetPlatforms']();
 }
+
 export function GetStrings(arg1) {
   return window['go']['main']['App']['GetStrings'](arg1);
 }
+
 export function GetWindows() {
   return window['go']['main']['App']['GetWindows']();
 }
+
 export function HotkeyOptions() {
   return window['go']['main']['App']['HotkeyOptions']();
 }
+
 export function HotkeySupported() {
   return window['go']['main']['App']['HotkeySupported']();
 }
+
 export function ImportConfig() {
   return window['go']['main']['App']['ImportConfig']();
 }
+
 export function Launch(arg1) {
   return window['go']['main']['App']['Launch'](arg1);
 }
+
 export function OpenDataDir() {
   return window['go']['main']['App']['OpenDataDir']();
 }
+
 export function OpenPlatform(arg1) {
   return window['go']['main']['App']['OpenPlatform'](arg1);
 }
+
 export function OpenPlatformExternal(arg1) {
   return window['go']['main']['App']['OpenPlatformExternal'](arg1);
 }
+
 export function PickIconFile(arg1) {
   return window['go']['main']['App']['PickIconFile'](arg1);
 }
+
 export function RefreshFavicons() {
   return window['go']['main']['App']['RefreshFavicons']();
 }
+
 export function ReloadPlatforms() {
   return window['go']['main']['App']['ReloadPlatforms']();
 }
+
 export function Remove(arg1) {
   return window['go']['main']['App']['Remove'](arg1);
 }
+
 export function Rename(arg1, arg2) {
   return window['go']['main']['App']['Rename'](arg1, arg2);
 }
+
 export function Rescan() {
   return window['go']['main']['App']['Rescan']();
 }
+
 export function ResetPlatforms() {
   return window['go']['main']['App']['ResetPlatforms']();
 }
+
 export function RestoreHidden() {
   return window['go']['main']['App']['RestoreHidden']();
 }
+
 export function Reveal(arg1) {
   return window['go']['main']['App']['Reveal'](arg1);
 }
+
 export function SetAppearance(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetAppearance'](arg1, arg2, arg3);
 }
+
 export function SetAutoStart(arg1) {
   return window['go']['main']['App']['SetAutoStart'](arg1);
 }
+
 export function SetExtraKeywords(arg1) {
   return window['go']['main']['App']['SetExtraKeywords'](arg1);
 }
+
 export function SetFloatAppearance(arg1, arg2, arg3) {
   return window['go']['main']['App']['SetFloatAppearance'](arg1, arg2, arg3);
 }
+
 export function SetFloatAutoShow(arg1) {
   return window['go']['main']['App']['SetFloatAutoShow'](arg1);
 }
+
 export function SetHotkey(arg1) {
   return window['go']['main']['App']['SetHotkey'](arg1);
 }
+
 export function SetLang(arg1) {
   return window['go']['main']['App']['SetLang'](arg1);
 }
+
 export function SetOrder(arg1, arg2) {
   return window['go']['main']['App']['SetOrder'](arg1, arg2);
 }
+
 export function SetPlatformStatus(arg1, arg2) {
   return window['go']['main']['App']['SetPlatformStatus'](arg1, arg2);
 }
+
 export function SetPlatformURL(arg1, arg2) {
   return window['go']['main']['App']['SetPlatformURL'](arg1, arg2);
 }
+
 export function SetTheme(arg1, arg2) {
   return window['go']['main']['App']['SetTheme'](arg1, arg2);
 }
+
 export function StatusOptions() {
   return window['go']['main']['App']['StatusOptions']();
 }
+
 export function ToggleFloat() {
   return window['go']['main']['App']['ToggleFloat']();
 }

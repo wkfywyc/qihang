@@ -32,6 +32,88 @@ export namespace model {
 	        this.isManual = source["isManual"];
 	    }
 	}
+	export class MaterialSpec {
+	    key: string;
+	    nameKey: string;
+	    theme: string;
+	    blur: number;
+	    sat: number;
+	    alpha: number;
+	    tint: number[];
+	    grain: number;
+	    hair: number;
+	    hair2: number;
+	    shadow: number;
+	    tile: number;
+	    tileEdge: number;
+	    topBar: number;
+	    frosted: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new MaterialSpec(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.nameKey = source["nameKey"];
+	        this.theme = source["theme"];
+	        this.blur = source["blur"];
+	        this.sat = source["sat"];
+	        this.alpha = source["alpha"];
+	        this.tint = source["tint"];
+	        this.grain = source["grain"];
+	        this.hair = source["hair"];
+	        this.hair2 = source["hair2"];
+	        this.shadow = source["shadow"];
+	        this.tile = source["tile"];
+	        this.tileEdge = source["tileEdge"];
+	        this.topBar = source["topBar"];
+	        this.frosted = source["frosted"];
+	    }
+	}
+	export class AppearanceState {
+	    materials: MaterialSpec[];
+	    selected: string;
+	    alpha: number;
+	    effective: string;
+	    scope: string;
+	    follows: boolean;
+	    composited: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new AppearanceState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.materials = this.convertValues(source["materials"], MaterialSpec);
+	        this.selected = source["selected"];
+	        this.alpha = source["alpha"];
+	        this.effective = source["effective"];
+	        this.scope = source["scope"];
+	        this.follows = source["follows"];
+	        this.composited = source["composited"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class Platform {
 	    id: string;
 	    nameKey: string;
@@ -65,7 +147,6 @@ export namespace model {
 	    material: string;
 	    glassAlpha: number;
 	    autoStart: boolean;
-	    hotkey: string;
 	    ruleCount: number;
 	    strings: Record<string, string>;
 	    apps: AppInfo[];
@@ -93,7 +174,6 @@ export namespace model {
 	        this.material = source["material"];
 	        this.glassAlpha = source["glassAlpha"];
 	        this.autoStart = source["autoStart"];
-	        this.hotkey = source["hotkey"];
 	        this.ruleCount = source["ruleCount"];
 	        this.strings = source["strings"];
 	        this.apps = this.convertValues(source["apps"], AppInfo);
@@ -176,6 +256,27 @@ export namespace model {
 	        this.lastScanAt = source["lastScanAt"];
 	    }
 	}
+	export class MatchInfo {
+	    id: string;
+	    name: string;
+	    keyword: string;
+	    fieldKey: string;
+	    manual: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new MatchInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.keyword = source["keyword"];
+	        this.fieldKey = source["fieldKey"];
+	        this.manual = source["manual"];
+	    }
+	}
+	
 	
 	export class WindowInfo {
 	    id: string;
@@ -194,93 +295,5 @@ export namespace model {
 	    }
 	}
 
-	
-	export class AppearanceState {
-	    materials: Array<MaterialSpec>;
-	    selected: string;
-	    alpha: number;
-	    effective: string;
-	    scope: string;
-	    follows: boolean;
-	    composited: boolean;
-	
-	    static createFrom(source: any = {}) {
-	        return new AppearanceState(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.materials = source["materials"];
-	        this.selected = source["selected"];
-	        this.alpha = source["alpha"];
-	        this.effective = source["effective"];
-	        this.scope = source["scope"];
-	        this.follows = source["follows"];
-	        this.composited = source["composited"];
-	    }
-	}
-	
-	export class MaterialSpec {
-	    key: string;
-	    nameKey: string;
-	    theme: string;
-	    blur: number;
-	    sat: number;
-	    alpha: number;
-	    tint: Array<number>;
-	    grain: number;
-	    hair: number;
-	    hair2: number;
-	    shadow: number;
-	    tile: number;
-	    tileEdge: number;
-	    topBar: number;
-	    frosted: boolean;
-	
-	    static createFrom(source: any = {}) {
-	        return new MaterialSpec(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.key = source["key"];
-	        this.nameKey = source["nameKey"];
-	        this.theme = source["theme"];
-	        this.blur = source["blur"];
-	        this.sat = source["sat"];
-	        this.alpha = source["alpha"];
-	        this.tint = source["tint"];
-	        this.grain = source["grain"];
-	        this.hair = source["hair"];
-	        this.hair2 = source["hair2"];
-	        this.shadow = source["shadow"];
-	        this.tile = source["tile"];
-	        this.tileEdge = source["tileEdge"];
-	        this.topBar = source["topBar"];
-	        this.frosted = source["frosted"];
-	    }
-	}
-
-
-	export class MatchInfo {
-	    id: string;
-	    name: string;
-	    keyword: string;
-	    fieldKey: string;
-	    manual: boolean;
-
-	    static createFrom(source: any = {}) {
-	        return new MatchInfo(source);
-	    }
-
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.id = source["id"];
-	        this.name = source["name"];
-	        this.keyword = source["keyword"];
-	        this.fieldKey = source["fieldKey"];
-	        this.manual = source["manual"];
-	    }
-	}
-
 }
+
