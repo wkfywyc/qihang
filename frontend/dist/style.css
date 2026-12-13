@@ -369,3 +369,249 @@ html[data-theme="light"] .disclaimer { color: #967316; }
 ::-webkit-scrollbar-thumb { background: #3a4150; border-radius: 5px; }
 ::-webkit-scrollbar-thumb:hover { background: #4c5668; }
 html[data-theme="light"] ::-webkit-scrollbar-thumb { background: #c3cad8; }
+
+/* ------------------------------------------------------------ glass materials
+   Nine presets are defined once in internal/model/material.go. The frontend
+   only reads the resolved numbers and writes them as --glass-* variables, so
+   adding a preset never requires touching this file. The [data-theme]
+   qualifier raises specificity above the two opaque palettes above.
+   When the OS/window layer offers real backdrop composition (Windows
+   BackdropType / Linux rgba visual), these same variables already describe
+   the plate; until then the body gradient + grain give a self-contained
+   frosted look that never depends on the desktop behind the window.        */
+html[data-frosted="true"][data-theme] {
+  --bg: var(--glass-bg);
+  --surface: var(--glass-surface);
+  --card: var(--glass-card);
+  --card-hover: var(--glass-card-hover);
+  --border: var(--glass-border);
+  --text: var(--glass-text);
+  --muted: var(--glass-muted);
+  --shadow: var(--glass-shadow-color);
+}
+
+html[data-frosted="true"] body {
+  background-color: var(--glass-bg);
+  background-image:
+    radial-gradient(120% 90% at 12% 8%, rgba(255, 255, 255, .28), transparent 60%),
+    radial-gradient(100% 80% at 88% 92%, rgba(120, 150, 255, .16), transparent 62%),
+    linear-gradient(160deg, rgba(255, 255, 255, .10), transparent 55%);
+}
+
+html[data-frosted="true"] body,
+html[data-frosted="true"] #titlebar,
+html[data-frosted="true"] #tabs,
+html[data-frosted="true"] #statusbar,
+html[data-frosted="true"] .drawer,
+html[data-frosted="true"] .modal,
+html[data-frosted="true"] .palette,
+html[data-frosted="true"] .context-menu {
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+}
+
+html[data-frosted="true"] #titlebar,
+html[data-frosted="true"] #tabs,
+html[data-frosted="true"] #statusbar {
+  box-shadow: inset 0 1px 0 var(--glass-hair2), inset 0 0 0 1px var(--glass-hair);
+}
+html[data-frosted="true"] .drawer,
+html[data-frosted="true"] .modal,
+html[data-frosted="true"] .palette,
+html[data-frosted="true"] .context-menu {
+  box-shadow: var(--glass-shadow), inset 0 0 0 1px var(--glass-hair), inset 0 1px 0 var(--glass-hair2);
+}
+
+/* Frosted grain sits above the plate but never above interaction. */
+html[data-frosted="true"] body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+  opacity: var(--glass-grain);
+  mix-blend-mode: soft-light;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.alpha-row { align-items: center; }
+.alpha-row label { min-width: 74px; }
+.alpha-row input[type="range"] { flex: 1; min-width: 130px; accent-color: var(--accent); cursor: pointer; }
+.alpha-value {
+  min-width: 42px; text-align: right; font-size: 12px;
+  color: var(--muted); font-variant-numeric: tabular-nums;
+}
+html[data-frosted="false"] .alpha-row { opacity: .45; }
+
+/* ------------------------------------------------------------ click wiggle
+   A tiny two-beat sway on the icon/symbol inside the clicked control. Only
+   the glyph moves, never the tile frame or the grid layout (transform does not
+   affect layout), so long-press drag and FLIP reordering stay untouched.  */
+@keyframes qihang-wiggle {
+  0%   { transform: rotate(0deg)   translateY(0); }
+  14%  { transform: rotate(-8deg)  translateY(-1px); }
+  32%  { transform: rotate(7deg)   translateY(0); }
+  52%  { transform: rotate(-4.5deg) translateY(-1px); }
+  72%  { transform: rotate(2deg)   translateY(0); }
+  100% { transform: rotate(0deg)   translateY(0); }
+}
+.wiggle {
+  animation: qihang-wiggle .46s cubic-bezier(.36, .07, .19, .97) both;
+  transform-origin: 50% 65%;
+  will-change: transform;
+}
+/* Respect the OS accessibility setting; the JS side checks the same query. */
+@media (prefers-reduced-motion: reduce) {
+  .wiggle { animation: none; }
+}
+
+/* ------------------------------------------------------- startup + float UI
+   The floating-window appearance lives in its own scope: every --glass-*
+   variable used below is set on #float-preview, never on
+   <html>, so tuning the float look cannot repaint the workbench. */
+.check-row {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 12px; color: var(--text); cursor: pointer; margin: 8px 0;
+}
+.check-row input[type="checkbox"] { accent-color: var(--accent); width: 14px; height: 14px; cursor: pointer; }
+.float-alpha-row.disabled { opacity: .45; }
+
+.float-preview {
+  position: relative;
+  height: 132px; margin-top: 10px;
+  border-radius: 10px; overflow: hidden;
+  background: var(--glass-bg);
+  color: var(--glass-text);
+  box-shadow: var(--glass-shadow), inset 0 0 0 1px var(--glass-hair);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat));
+}
+.float-preview-bar {
+  position: relative; z-index: 1;
+  height: 22px; display: flex; align-items: center; gap: 5px;
+  padding: 0 9px;
+  background: var(--glass-surface);
+  box-shadow: inset 0 1px 0 var(--glass-hair2), inset 0 0 0 1px var(--glass-hair);
+  font-size: 10px; color: var(--glass-muted);
+}
+.float-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--glass-muted); opacity: .7; }
+.float-preview-actions { margin-left: auto; letter-spacing: 5px; }
+.float-preview-body {
+  position: relative; z-index: 1;
+  display: flex; gap: 10px; padding: 14px 12px;
+}
+.float-tile {
+  width: 54px; height: 54px; border-radius: 9px;
+  background: var(--glass-card);
+  box-shadow: inset 0 0 0 1px var(--glass-hair);
+  display: grid; place-items: center;
+}
+.float-tile i {
+  width: 24px; height: 24px; border-radius: 6px;
+  display: grid; place-items: center; font-style: normal;
+  color: #fff; font-size: 11px; font-weight: 600;
+}
+.float-preview[data-frosted="false"] { -webkit-backdrop-filter: none; backdrop-filter: none; }
+
+/* ---------------------------------------------- match explanations & badges */
+.match-list { max-height: 220px; overflow: auto; margin-top: 8px; }
+.match-row {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 6px 9px; margin-bottom: 5px;
+  border-radius: 7px;
+  background: var(--card);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+.match-name { font-size: 12px; color: var(--text); }
+.match-detail { font-size: 10.5px; color: var(--muted); }
+
+/* ---------------------------------------------- B2 mini floating window */
+.mini-body {
+  margin: 0;
+  height: 100vh;
+  overflow: hidden;
+  background: var(--glass-bg, rgba(255,255,255,.62));
+  color: var(--glass-text, #1c2028);
+  font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  -webkit-backdrop-filter: blur(var(--glass-blur, 0px)) saturate(var(--glass-sat, 1));
+  backdrop-filter: blur(var(--glass-blur, 0px)) saturate(var(--glass-sat, 1));
+}
+.mini-body[data-frosted="false"] {
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+}
+.mini-root {
+  display: flex; flex-direction: column; height: 100%;
+  padding: 10px 12px 12px; box-sizing: border-box;
+}
+.mini-head {
+  display: flex; align-items: center; justify-content: space-between;
+  font-size: 12px; color: var(--glass-muted, #5b6472);
+}
+.mini-head strong { font-weight: 600; color: var(--glass-text, #1c2028); }
+.mini-icon {
+  border: 0; background: transparent; cursor: pointer;
+  color: var(--glass-muted, #5b6472); font-size: 14px;
+}
+.mini-search-row { margin: 9px 0 8px; }
+.mini-search-row input {
+  width: 100%; box-sizing: border-box;
+  padding: 6px 9px; border-radius: 7px; font-size: 12px; outline: none;
+  color: var(--glass-text, #1c2028);
+  background: var(--glass-card, rgba(255,255,255,.58));
+  border: 1px solid var(--glass-hair, rgba(255,255,255,.75));
+}
+.mini-grid {
+  flex: 1; overflow: auto;
+  display: grid; grid-template-columns: repeat(3, 1fr);
+  gap: 7px; align-content: start;
+}
+.mini-tile {
+  display: flex; flex-direction: column; align-items: center; gap: 5px;
+  padding: 9px 3px; cursor: pointer; border-radius: 9px;
+  color: var(--glass-text, #1c2028);
+  background: var(--glass-card, rgba(255,255,255,.58));
+  box-shadow: inset 0 0 0 1px var(--glass-hair, rgba(255,255,255,.75));
+  border: 0; font-size: 10.5px;
+}
+.mini-tile:hover { background: var(--glass-card-hover, rgba(255,255,255,.7)); }
+.mini-tile:active .mini-tile-icon { animation: qihang-wiggle .46s ease; }
+.mini-tile-icon {
+  width: 26px; height: 26px; border-radius: 7px;
+  display: grid; place-items: center; overflow: hidden;
+  color: #fff; font-size: 11px; font-weight: 600;
+}
+.mini-tile-icon img { width: 100%; height: 100%; object-fit: contain; }
+.mini-tile-name {
+  width: 100%; text-align: center; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.mini-empty { grid-column: 1 / -1; font-size: 11px; color: var(--glass-muted, #5b6472); }
+.mini-foot { display: flex; gap: 7px; margin-top: 10px; }
+.mini-foot .tool { flex: 1; font-size: 11px; padding: 6px 4px; }
+
+/* ------------------------------------- B3 OS-level composition / degradation
+   When the window layer really composites, the host window is transparent and
+   --glass-bg is the only plate between the UI and the desktop. When it does
+   not, the frontend withdraws backdrop-filter, raises the plate (see
+   appearanceVars) and lays a faint gradient where the frosted grain would be.
+
+   GUARDRAIL (independent of light/dark and of the chosen preset): only the
+   plate and the self-drawn 32px bar may be translucent. Platform-window
+   WebViews stay opaque in the C/Win32 layer, and the mini window's tiles,
+   inputs and text areas keep >= .82 solidity, so console text, API keys and
+   billing pages never sit on a transparent surface. */
+html[data-composited="true"][data-frosted="true"] body {
+  background: transparent;
+}
+html[data-composited="false"][data-frosted="true"] body::after {
+  content: ""; position: fixed; inset: 0; z-index: 9999;
+  pointer-events: none; opacity: .6;
+  background-image: var(--glass-grain-fallback, none);
+}
+html[data-composited="true"][data-frosted="true"] .mini-body {
+  background: var(--glass-bg, rgba(255,255,255,.62));
+}
+html[data-composited="false"][data-frosted="true"] .mini-body {
+  -webkit-backdrop-filter: none; backdrop-filter: none;
+  background-image: var(--glass-grain-fallback, none);
+}

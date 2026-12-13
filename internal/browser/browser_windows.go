@@ -78,6 +78,8 @@ const (
 	swShow     = 5
 	swMinimize = 6
 
+	wsExTopmost    = 0x00000008
+
 	wsPopup        = 0x80000000
 	wsThickFrame   = 0x00040000
 	wsVisible      = 0x10000000
@@ -145,6 +147,7 @@ type winState struct {
 	theme    string
 	onClosed func()
 	closing  atomic.Bool
+	isFloat  bool // mini workbench: no external button, always on top
 }
 
 type nativeWindow struct{ state *winState }
@@ -172,6 +175,7 @@ func (w *nativeWindow) ApplyTheme(theme string) {
 	stateMu.Lock()
 	w.state.theme = theme
 	stateMu.Unlock()
+	w.refreshDWMDarkMode()
 	// Repaint the title bar on the window's own UI thread.
 	pInvalidateRect.Call(uintptr(w.state.hwnd), 0, 1)
 }
@@ -241,7 +245,7 @@ func wndProc(hwnd windows.Handle, message uint32, wParam, lParam uintptr) uintpt
 				w := int(r.Right - r.Left)
 				minR, closeR, extR := buttonRects(w, bar, dpiScale(hwnd))
 				_ = minR
-				if pt.X >= closeR.Left || (pt.X >= extR.Left && pt.X < extR.Right) {
+				if pt.X >= closeR.Left || (!s.isFloat && pt.X >= extR.Left && pt.X < extR.Right) {
 					return htClient
 				}
 				return htCaption
@@ -289,7 +293,7 @@ func wndProc(hwnd windows.Handle, message uint32, wParam, lParam uintptr) uintpt
 					pPostMessage.Call(uintptr(hwnd), wmClose, 0, 0)
 				case x >= minR.Left && x <= minR.Right:
 					pShowWindow.Call(uintptr(hwnd), swMinimize)
-				case x >= extR.Left && x <= extR.Right:
+				case !s.isFloat && x >= extR.Left && x <= extR.Right:
 					go func() { _ = launch.OpenExternal(s.baseURL) }()
 				}
 				return 0
@@ -330,6 +334,7 @@ func drawTitleBar(s *winState, hdc windows.Handle) {
 	bar := int32(topBarHeight(s.hwnd))
 	w := int(r.Right - r.Left)
 	minR, closeR, extR := buttonRects(w, int(bar), dpiScale(s.hwnd))
+	isFloat := s.isFloat
 
 	// COLORREF is 0x00BBGGRR. Both palettes are defined here so the bar never
 	// inherits a system colour that the rest of the UI has already overridden.
@@ -354,12 +359,14 @@ func drawTitleBar(s *winState, hdc windows.Handle) {
 	pDeleteObject.Call(bg)
 
 	btnBrush, _, _ := pCreateSolidBrush.Call(btnColor)
-	extBrush, _, _ := pCreateSolidBrush.Call(extColor)
 	pFillRect.Call(uintptr(hdc), uintptr(unsafe.Pointer(&closeR)), btnBrush)
 	pFillRect.Call(uintptr(hdc), uintptr(unsafe.Pointer(&minR)), btnBrush)
-	pFillRect.Call(uintptr(hdc), uintptr(unsafe.Pointer(&extR)), extBrush)
+	if !isFloat {
+		extBrush, _, _ := pCreateSolidBrush.Call(extColor)
+		pFillRect.Call(uintptr(hdc), uintptr(unsafe.Pointer(&extR)), extBrush)
+		pDeleteObject.Call(extBrush)
+	}
 	pDeleteObject.Call(btnBrush)
-	pDeleteObject.Call(extBrush)
 
 	// DrawText uses the DC text colour; without this the dark bar renders
 	// near-black text. TRANSPARENT keeps the filled rectangles visible.
@@ -375,8 +382,14 @@ func drawTitleBar(s *winState, hdc windows.Handle) {
 		pDrawText.Call(uintptr(hdc), uintptr(unsafe.Pointer(t)), ^uintptr(0),
 			uintptr(unsafe.Pointer(&r)), flags)
 	}
-	draw(title, rect{12, 0, extR.Left - 12, bar}, dtVCenter|dtSingle|dtEndEllipsis)
-	draw(i18n.T(lang, "browser.openExternal"), rect{extR.Left + 8, 0, extR.Right - 8, bar}, dtVCenter|dtSingle)
+	titleRight := extR.Left
+	if isFloat {
+		titleRight = minR.Left
+	}
+	draw(title, rect{12, 0, titleRight - 12, bar}, dtVCenter|dtSingle|dtEndEllipsis)
+	if !isFloat {
+		draw(i18n.T(lang, "browser.openExternal"), rect{extR.Left + 8, 0, extR.Right - 8, bar}, dtVCenter|dtSingle)
+	}
 	draw("─", rect{minR.Left, 0, minR.Right - 8, bar}, dtVCenter|dtSingle|dtRight)
 	draw("×", rect{closeR.Left, 0, closeR.Right - 8, bar}, dtVCenter|dtSingle|dtRight)
 }
@@ -402,6 +415,120 @@ func ensureWindowClass() error {
 	return classErr
 }
 
+// openFloatWindow creates the always-on-top mini workbench. It deliberately
+// mirrors openPlatformWindow (same STA thread, same self-drawn title bar, same
+// WebView2 embedding path) so the two window types cannot drift apart; the
+// only differences are WS_EX_TOPMOST, a small default size and isFloat=true.
+// Dragging still comes from the htCaption hit-test on the 32px bar.
+func openFloatWindow(lang, theme string, backdrop Backdrop, url string, onClosed func()) (NativeWindow, error) {
+	if err := ensureWindowClass(); err != nil {
+		return nil, err
+	}
+	if theme != "light" {
+		theme = "dark"
+	}
+	title := i18n.T(lang, "float.windowTitle")
+	if title == "float.windowTitle" {
+		title = "Qihang mini"
+	}
+
+	ready := make(chan *winState, 1)
+	errCh := make(chan error, 1)
+	cancel := make(chan struct{})
+
+	go func() {
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		r, _, _ := pCoInitializeEx.Call(0, 0x2)
+		if r == 0 || r == 1 {
+			defer pCoUninitialize.Call()
+		}
+
+		hinst, _, _ := pGetModuleHandle.Call(0)
+		className, _ := windows.UTF16PtrFromString("QihangBrowserWindow")
+		titlePtr, _ := windows.UTF16PtrFromString(title)
+		// WS_EX_TOPMOST keeps the mini window above the workbench and consoles.
+		hwnd, _, e := pCreateWindowEx.Call(
+			wsExTopmost, uintptr(unsafe.Pointer(className)), uintptr(unsafe.Pointer(titlePtr)),
+			wsPopup|wsThickFrame|wsVisible|wsClipChildren,
+			880, 120, 360, 430, 0, 0, hinst, 0)
+		if hwnd == 0 {
+			errCh <- fmt.Errorf("CreateWindowExW(float): %v", e)
+			return
+		}
+		main := windows.Handle(hwnd)
+
+		childName, _ := windows.UTF16PtrFromString("STATIC")
+		bar := topBarHeight(main)
+		view, _, e := pCreateWindowEx.Call(
+			0, uintptr(unsafe.Pointer(childName)), 0,
+			wsChild|wsVisible|wsClipChildren,
+			0, uintptr(bar), 340, uintptr(430-bar),
+			uintptr(main), 0, hinst, 0)
+		if view == 0 {
+			pDestroyWindow.Call(uintptr(main))
+			errCh <- fmt.Errorf("CreateWindowExW(float child): %v", e)
+			return
+		}
+
+		c, err := newChromium(windows.Handle(view), url)
+		if err != nil {
+			pDestroyWindow.Call(view)
+			pDestroyWindow.Call(uintptr(main))
+			errCh <- err
+			return
+		}
+		st := &winState{
+			hwnd: main, viewHwnd: windows.Handle(view), chromium: c,
+			title: title, name: title, baseURL: url, lang: lang, theme: theme,
+			onClosed: onClosed, isFloat: true,
+		}
+		stateMu.Lock()
+		states[main] = st
+		stateMu.Unlock()
+		pShowWindow.Call(uintptr(main), swShow)
+
+		select {
+		case <-cancel:
+			pDestroyWindow.Call(view)
+			pDestroyWindow.Call(uintptr(main))
+			return
+		default:
+		}
+		(&nativeWindow{state: st}).SetBackdrop(backdrop)
+		ready <- st
+
+		var m winMsg
+		cancelled := false
+		for {
+			if !cancelled {
+				select {
+				case <-cancel:
+					cancelled = true
+					pPostMessage.Call(uintptr(main), wmClose, 0, 0)
+				default:
+				}
+			}
+			ret, _, _ := pGetMessage.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
+			if ret == 0 || int32(ret) == -1 {
+				break
+			}
+			pTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
+			pDispatchMessage.Call(uintptr(unsafe.Pointer(&m)))
+		}
+	}()
+
+	select {
+	case st := <-ready:
+		return &nativeWindow{state: st}, nil
+	case err := <-errCh:
+		return nil, err
+	case <-time.After(8 * time.Second):
+		close(cancel)
+		return nil, fmt.Errorf("timed out creating mini window")
+	}
+}
+
 // newChromium is the ONLY place coupled to the WebView2 COM binding API.
 func newChromium(viewHwnd windows.Handle, url string) (*edge.Chromium, error) {
 	c := edge.NewChromium()
@@ -420,7 +547,7 @@ func newChromium(viewHwnd windows.Handle, url string) (*edge.Chromium, error) {
 	return c, nil
 }
 
-func openPlatformWindow(p model.Platform, lang, theme string, onClosed func()) (NativeWindow, error) {
+func openPlatformWindow(p model.Platform, lang, theme string, backdrop Backdrop, onClosed func()) (NativeWindow, error) {
 	if err := ensureWindowClass(); err != nil {
 		return nil, err
 	}
@@ -496,6 +623,7 @@ func openPlatformWindow(p model.Platform, lang, theme string, onClosed func()) (
 			return
 		default:
 		}
+		(&nativeWindow{state: s}).SetBackdrop(backdrop)
 		ready <- s
 
 		var m winMsg

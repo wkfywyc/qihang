@@ -35,16 +35,24 @@ for p in pf['platforms']:
         errors.append(f'platform {p["id"]} nameKey missing in i18n: {p["nameKey"]}')
 print(f'[platforms] {len(ids)} entries, all 5-column, nameKeys resolved')
 
-# status badges in platforms.go must reference real ids and real i18n keys
+# shipped status badges in platforms.go must reference real ids/i18n keys;
+# user overrides live in config.json and are validated at runtime
 pgo = (ROOT/'internal/platforms/platforms.go').read_text(encoding='utf-8')
-badge_block = re.search(r'status\s*:=\s*map\[string\]string\{(.*?)\n\s*\}', pgo, re.S)
+badge_block = re.search(r'DefaultStatus\s*=\s*map\[string\]string\{(.*?)\n\s*\}', pgo, re.S)
 badge_ids = re.findall(r'"([a-z0-9-]+)"\s*:\s*"(platform\.status\.[\w.]+)"', badge_block.group(1)) if badge_block else []
 for bid, bkey in badge_ids:
     if bid not in ids:
         errors.append(f'status badge references unknown platform id: {bid}')
     if bkey not in zk:
         errors.append(f'status badge references missing i18n key: {bkey}')
-print(f'[badges] {len(badge_ids)} runtime status badges, ids and i18n keys resolved')
+status_keys = re.search(r'func StatusKeys\(\) \[\]string \{\s*return \[\]string\{(.*?)\}', pgo, re.S)
+allowed = re.findall(r'"(platform\.status\.[\w.]+)"', status_keys.group(1)) if status_keys else []
+for k in allowed:
+    if k not in zk:
+        errors.append(f'StatusKeys references missing i18n key: {k}')
+if not badge_block or not status_keys:
+    errors.append('could not locate DefaultStatus / StatusKeys in platforms.go')
+print(f'[badges] {len(badge_ids)} shipped badges + {len(allowed)} selectable states, ids and i18n keys resolved')
 
 # 3. keys referenced from the frontend
 html = (ROOT/'frontend/dist/index.html').read_text(encoding='utf-8')
@@ -63,7 +71,8 @@ print(f'[frontend] {len(refs)} literal i18n keys referenced, missing={len(missin
 # dynamic keys that are built by concatenation / come from Go
 for k in ['category.china','category.overseas','category.creative',
           'platform.status.sunset','platform.status.overseas','platform.status.portal',
-          'search.apps','search.platforms','icon.officialApp','icon.officialAppHint']:
+          'search.apps','search.platforms','icon.officialApp','icon.officialAppHint',
+          'settings.compositedOn','settings.compositedOff','hotkey.none']:
     if k not in zk:
         errors.append(f'dynamic i18n key missing: {k}')
 print('[frontend] dynamic/derived keys present')
@@ -79,7 +88,10 @@ if go_missing:
 print(f'[go] {len(go_keys)} i18n keys referenced, missing={len(go_missing)}')
 
 # 5. frontend call('Method') vs exported App methods
-app_go = (ROOT/'app.go').read_text(encoding='utf-8')
+# App methods may live in app.go or in a sibling app_*.go file.
+app_go = ''
+for f in sorted(ROOT.glob('app*.go')):
+    app_go += f.read_text(encoding='utf-8') + '\n'
 methods = set(re.findall(r'func \(a \*App\) ([A-Z]\w+)\(', app_go))
 calls = set(re.findall(r"call\('([A-Z]\w+)'", js))
 # runtime methods are not App bindings
@@ -90,6 +102,9 @@ print(f'[bindings] {len(calls)} distinct calls, {len(methods)} exported methods,
 
 # 6. build tags paired
 pairs = [
+    ('internal/autostart/autostart_windows.go', 'internal/autostart/autostart_linux.go'),
+    ('internal/hotkey/hotkey_windows.go', 'internal/hotkey/hotkey_linux.go'),
+    ('internal/browser/backdrop_windows.go', 'internal/browser/backdrop_linux.go'),
     ('internal/browser/browser_windows.go', 'internal/browser/browser_linux.go'),
     ('internal/icon/icon_windows.go', 'internal/icon/icon_linux.go'),
     ('internal/discover/windows.go', 'internal/discover/linux.go'),
@@ -142,6 +157,20 @@ print(f'[go] brace balance checked on {len(list(ROOT.rglob("*.go")))} files')
 logos = [p for p in ROOT.rglob('*') if p.suffix.lower() in ('.png','.jpg','.jpeg','.svg','.ico','.webp')]
 print(f'[trademark] {len(logos)} image files (screenshot assets only): '
       + ', '.join(str(p.relative_to(ROOT)) for p in logos))
+
+# 9. appearance presets: unique keys, valid opacity, real i18n name keys
+mgo = (ROOT/'internal/model/material.go').read_text(encoding='utf-8')
+mat_keys = re.findall(r'Key:\s*"([a-zA-Z]\w*)"', mgo)
+mat_names = re.findall(r'NameKey:\s*"([\w.]+)"', mgo)
+if len(mat_keys) != len(set(mat_keys)):
+    errors.append(f'duplicate appearance preset keys: {mat_keys}')
+for k in mat_names:
+    if k not in zk:
+        errors.append(f'appearance preset missing i18n name key: {k}')
+for a in re.findall(r'Alpha:\s*([.\d]+)', mgo):
+    if not (0.20 <= float(a) <= 1.00):
+        errors.append(f'appearance preset alpha out of range: {a}')
+print(f'[appearance] {len(mat_keys)} presets, {len(mat_names)} name keys resolved')
 
 print()
 if errors:

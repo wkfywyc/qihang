@@ -57,7 +57,7 @@ func parse(b []byte) ([]model.Platform, error) {
 			return nil, fmt.Errorf("duplicate or empty platform id: %q", p.ID)
 		}
 		seen[p.ID] = true
-		if u, err := url.Parse(p.URL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		if u, err := url.Parse(p.URL); err != nil || u.Scheme != "https" || u.Host == "" {
 			return nil, fmt.Errorf("platform %q has an invalid URL %q", p.ID, p.URL)
 		}
 		if !strings.HasPrefix(p.Color, "#") || len(p.Color) != 7 {
@@ -139,17 +139,34 @@ func List(lang string, cfg *model.Config) ([]model.Platform, error) {
 	// Derived, runtime-only state derived from each platform's own public
 	// notices. platforms.json keeps exactly five columns; these keys only add
 	// an i18n badge in the UI so a sunset or mirror site is never a surprise.
-	status := map[string]string{
-		"lingyiwanwu":     "platform.status.sunset",
-		"stepfun":         "platform.status.overseas",
-		"zhipu-bigmodel":  "platform.status.portal",
-		"tencent-hunyuan": "platform.status.portal",
+	// The user may override any of them locally (config.json), including
+	// clearing one that is no longer accurate. No network fetching: this is a
+	// local annotation, not auto-update or cloud sync.
+	status := map[string]string{}
+	for k, v := range DefaultStatus {
+		status[k] = v
+	}
+	for k, v := range cfg.PlatformStatuses {
+		if !ValidStatus(v) {
+			continue
+		}
+		if v == "" {
+			delete(status, k)
+		} else {
+			status[k] = v
+		}
 	}
 
 	out := make([]model.Platform, 0, len(cache)+len(cfg.CustomPlatforms))
 	seen := map[string]bool{}
 	for _, p := range append(append([]model.Platform{}, cache...), cfg.CustomPlatforms...) {
 		if hidden[p.ID] || p.ID == "" || seen[p.ID] {
+			continue
+		}
+		// config.json is user-editable: re-validate before the URL reaches a
+		// frameless WebView window, so a hand-edited file:// or javascript:
+		// entry cannot become a live tile.
+		if u, err := url.Parse(p.URL); err != nil || u.Scheme != "https" || u.Host == "" {
 			continue
 		}
 		seen[p.ID] = true
@@ -168,13 +185,37 @@ func List(lang string, cfg *model.Config) ([]model.Platform, error) {
 			p.Name = n
 		}
 		if u, ok := cfg.PlatformURLs[p.ID]; ok && strings.TrimSpace(u) != "" {
-			if u2, err := url.Parse(u); err == nil && (u2.Scheme == "https" || u2.Scheme == "http") && u2.Host != "" {
+			if u2, err := url.Parse(u); err == nil && u2.Scheme == "https" && u2.Host != "" {
 				p.URL = u
 			}
 		}
 		out = append(out, p)
 	}
 	return out, nil
+}
+
+// DefaultStatus is the shipped set of platform badges. Users can override it
+// locally; List applies those overrides on every call.
+var DefaultStatus = map[string]string{
+	"lingyiwanwu":     "platform.status.sunset",
+	"stepfun":         "platform.status.overseas",
+	"zhipu-bigmodel":  "platform.status.portal",
+	"tencent-hunyuan": "platform.status.portal",
+}
+
+// StatusKeys lists the badge states the drawer may choose, including the empty
+// key meaning "no badge". Anything else is rejected before it can reach a tile.
+func StatusKeys() []string {
+	return []string{"", "platform.status.sunset", "platform.status.overseas", "platform.status.portal"}
+}
+
+func ValidStatus(k string) bool {
+	for _, v := range StatusKeys() {
+		if v == k {
+			return true
+		}
+	}
+	return false
 }
 
 // Categories returns category ids in a stable display order.
@@ -192,7 +233,7 @@ func NormalizeURL(s string) (string, error) {
 		s = "https://" + s
 	}
 	u, err := url.Parse(s)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return "", fmt.Errorf("invalid URL %q", s)
 	}
 	return u.String(), nil

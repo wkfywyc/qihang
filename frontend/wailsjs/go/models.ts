@@ -62,6 +62,10 @@ export namespace model {
 	    lang: string;
 	    langPreference: string;
 	    theme: string;
+	    material: string;
+	    glassAlpha: number;
+	    autoStart: boolean;
+	    hotkey: string;
 	    ruleCount: number;
 	    strings: Record<string, string>;
 	    apps: AppInfo[];
@@ -86,6 +90,10 @@ export namespace model {
 	        this.lang = source["lang"];
 	        this.langPreference = source["langPreference"];
 	        this.theme = source["theme"];
+	        this.material = source["material"];
+	        this.glassAlpha = source["glassAlpha"];
+	        this.autoStart = source["autoStart"];
+	        this.hotkey = source["hotkey"];
 	        this.ruleCount = source["ruleCount"];
 	        this.strings = source["strings"];
 	        this.apps = this.convertValues(source["apps"], AppInfo);
@@ -127,6 +135,11 @@ export namespace model {
 	    platform: string;
 	    lang: string;
 	    theme: string;
+	    material: string;
+	    glassAlpha: number;
+	    floatMaterial: string;
+	    floatGlassAlpha: number;
+	    autoStart: boolean;
 	    appDataDir: string;
 	    webViewDataDir: string;
 	    appCount: number;
@@ -148,6 +161,11 @@ export namespace model {
 	        this.platform = source["platform"];
 	        this.lang = source["lang"];
 	        this.theme = source["theme"];
+	        this.material = source["material"];
+	        this.glassAlpha = source["glassAlpha"];
+	        this.floatMaterial = source["floatMaterial"];
+	        this.floatGlassAlpha = source["floatGlassAlpha"];
+	        this.autoStart = source["autoStart"];
 	        this.appDataDir = source["appDataDir"];
 	        this.webViewDataDir = source["webViewDataDir"];
 	        this.appCount = source["appCount"];
@@ -176,5 +194,93 @@ export namespace model {
 	    }
 	}
 
-}
+	
+	export class AppearanceState {
+	    materials: Array<MaterialSpec>;
+	    selected: string;
+	    alpha: number;
+	    effective: string;
+	    scope: string;
+	    follows: boolean;
+	    composited: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new AppearanceState(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.materials = source["materials"];
+	        this.selected = source["selected"];
+	        this.alpha = source["alpha"];
+	        this.effective = source["effective"];
+	        this.scope = source["scope"];
+	        this.follows = source["follows"];
+	        this.composited = source["composited"];
+	    }
+	}
+	
+	export class MaterialSpec {
+	    key: string;
+	    nameKey: string;
+	    theme: string;
+	    blur: number;
+	    sat: number;
+	    alpha: number;
+	    tint: Array<number>;
+	    grain: number;
+	    hair: number;
+	    hair2: number;
+	    shadow: number;
+	    tile: number;
+	    tileEdge: number;
+	    topBar: number;
+	    frosted: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new MaterialSpec(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.key = source["key"];
+	        this.nameKey = source["nameKey"];
+	        this.theme = source["theme"];
+	        this.blur = source["blur"];
+	        this.sat = source["sat"];
+	        this.alpha = source["alpha"];
+	        this.tint = source["tint"];
+	        this.grain = source["grain"];
+	        this.hair = source["hair"];
+	        this.hair2 = source["hair2"];
+	        this.shadow = source["shadow"];
+	        this.tile = source["tile"];
+	        this.tileEdge = source["tileEdge"];
+	        this.topBar = source["topBar"];
+	        this.frosted = source["frosted"];
+	    }
+	}
 
+
+	export class MatchInfo {
+	    id: string;
+	    name: string;
+	    keyword: string;
+	    fieldKey: string;
+	    manual: boolean;
+
+	    static createFrom(source: any = {}) {
+	        return new MatchInfo(source);
+	    }
+
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.keyword = source["keyword"];
+	        this.fieldKey = source["fieldKey"];
+	        this.manual = source["manual"];
+	    }
+	}
+
+}

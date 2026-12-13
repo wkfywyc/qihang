@@ -47,12 +47,20 @@ type PlatformFile struct {
 type Config struct {
 	Lang            string            `json:"lang"`            // "" = follow system, "zh-CN", "en"
 	Theme           string            `json:"theme"`           // "" = follow system, "dark", "light"
+	Material        string            `json:"material"`        // main window appearance preset key
+	GlassAlpha      float64           `json:"glassAlpha"`      // main window opacity 0.20..1.00; 0 = preset default
+	FloatMaterial   string            `json:"floatMaterial"`   // floating-window preset; "" = follow main window
+	FloatGlassAlpha float64           `json:"floatGlassAlpha"` // floating-window opacity; 0 = follow main window
+	AutoStart       bool              `json:"autoStart"`       // OS login item switch
+	Hotkey          string            `json:"hotkey"`          // global summon combo; ""/unknown = default, "none" = off
+	FloatAutoShow   bool              `json:"floatAutoShow"`   // open the mini window at startup
 	Hidden          []string          `json:"hidden"`          // app IDs the user hid
 	ManualApps      []AppInfo         `json:"manualApps"`      // manual + dropped entries, survive rescans
 	CustomPlatforms []Platform        `json:"customPlatforms"` // user-added platforms
 	PlatformURLs    map[string]string `json:"platformUrls"`    // id -> user-overridden URL
 	Renames         map[string]string `json:"renames"`         // app id / platform id -> display name
 	ExtraKeywords   []string          `json:"extraKeywords"`   // user-added discovery rules, no rebuild needed
+	PlatformStatuses map[string]string `json:"platformStatuses"` // id -> status i18n key; "" clears a default badge
 	CustomIcons     map[string]string `json:"customIcons"`     // id -> image data URL chosen in the icon dialog
 	AppOrder        []string          `json:"appOrder"`        // long-press drag order of local app tiles
 	PlatformOrder   []string          `json:"platformOrder"`   // long-press drag order of platform tiles
@@ -84,6 +92,7 @@ func (c *Config) Clone() *Config {
 	out.PlatformURLs = cloneMap(c.PlatformURLs)
 	out.Renames = cloneMap(c.Renames)
 	out.CustomIcons = cloneMap(c.CustomIcons)
+	out.PlatformStatuses = cloneMap(c.PlatformStatuses)
 	return &out
 }
 
@@ -97,9 +106,20 @@ func NewConfig() *Config {
 		Renames:         map[string]string{},
 		ExtraKeywords:   []string{},
 		CustomIcons:     map[string]string{},
+		PlatformStatuses: map[string]string{},
 		AppOrder:        []string{},
 		PlatformOrder:   []string{},
 	}
+}
+
+// MatchInfo explains one discovered tile: which rule hit it, and in which
+// metadata field. Runtime-only; it is never written to config.json.
+type MatchInfo struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Keyword  string `json:"keyword"`
+	FieldKey string `json:"fieldKey"`
+	Manual   bool   `json:"manual"`
 }
 
 // WindowInfo describes one open F4 platform window for the bottom-right tray.
@@ -118,6 +138,11 @@ type Diagnostics struct {
 	Platform       string         `json:"platform"`
 	Lang           string         `json:"lang"`
 	Theme          string         `json:"theme"`
+	Material       string         `json:"material"`
+	GlassAlpha     float64        `json:"glassAlpha"`
+	FloatMaterial  string         `json:"floatMaterial"`
+	FloatGlassAlpha float64       `json:"floatGlassAlpha"`
+	AutoStart      bool           `json:"autoStart"`
 	AppDataDir     string         `json:"appDataDir"`
 	WebViewDataDir string         `json:"webViewDataDir"`
 	AppCount       int            `json:"appCount"`
@@ -140,6 +165,9 @@ type Bootstrap struct {
 	Lang           string            `json:"lang"`
 	LangPreference string            `json:"langPreference"` // "" / "zh-CN" / "en"
 	Theme          string            `json:"theme"`          // user preference: "" / "dark" / "light"
+	Material       string            `json:"material"`       // selected appearance preset
+	GlassAlpha     float64           `json:"glassAlpha"`     // selected opacity (0 = preset default)
+	AutoStart      bool              `json:"autoStart"`      // OS login item currently enabled
 	RuleCount      int               `json:"ruleCount"`
 	Strings        map[string]string `json:"strings"`
 	Apps           []AppInfo         `json:"apps"`

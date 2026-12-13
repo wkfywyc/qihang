@@ -15,9 +15,11 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"qihang/internal/autostart"
 	"qihang/internal/browser"
 	"qihang/internal/discover"
 	"qihang/internal/i18n"
+	"qihang/internal/hotkey"
 	"qihang/internal/icon"
 	"qihang/internal/launch"
 	"qihang/internal/model"
@@ -32,6 +34,7 @@ const (
 	EvtFavicon    = "platform:icon"
 	EvtLang       = "lang:changed"
 	EvtTheme      = "theme:changed"
+	EvtAppearance = "appearance:changed"
 	EvtWindows    = "windows:changed"
 	EvtStats      = "scan:stats"
 	EvtIconChange = "icon:changed"
@@ -45,9 +48,12 @@ type App struct {
 	browsers *browser.Manager
 
 	mu            sync.RWMutex
+	visMu         sync.Mutex
+	visible       bool // workbench shown? guarded by visMu (runtime calls happen outside the lock)
 	cfg           *model.Config
 	lang          string
 	theme         string // "" = follow system, "dark", "light"
+	effective     string // resolved "dark" / "light" from the frontend
 	scanned       []model.AppInfo
 	apps          []model.AppInfo
 	platforms     []model.Platform
@@ -72,6 +78,7 @@ func NewApp() *App {
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
 	a.browsers = browser.NewManager(a.lang)
+	a.registerFloatHooks()
 
 	// 1) Self-healing load: a missing/corrupt config is rebuilt, a valid one is
 	//    never overwritten on startup.
@@ -116,6 +123,32 @@ func (a *App) startup(ctx context.Context) {
 	// Old config files simply lack "theme": the zero value means follow system.
 	a.theme = normalizeTheme(a.cfg.Theme)
 	a.cfg.Theme = a.theme
+	// Same for the newer appearance fields: normalise in memory only, never
+	// rewrite a valid config.json on startup.
+	a.cfg.Material = model.NormalizeMaterial(a.cfg.Material)
+	a.cfg.GlassAlpha = model.ClampAlpha(a.cfg.GlassAlpha)
+	if a.cfg.FloatMaterial != "" {
+		a.cfg.FloatMaterial = model.NormalizeMaterial(a.cfg.FloatMaterial)
+	}
+	a.cfg.FloatGlassAlpha = model.ClampAlpha(a.cfg.FloatGlassAlpha)
+	// The stored flag is only a preference: the OS is the source of truth.
+	// If the user removed the login item by hand, heal the flag in memory.
+	if a.cfg.AutoStart && !autostart.Enabled() {
+		a.cfg.AutoStart = false
+	}
+	a.cfg.Hotkey = hotkey.Normalize(a.cfg.Hotkey)
+	a.syncBackdrop()
+	// Wails documents that the runtime may not be usable inside OnStartup
+	// (the window is still being created on another thread), so only record
+	// the initial visibility here — do not call Show/WindowUnminimise yet.
+	a.visMu.Lock()
+	a.visible = true
+	a.visMu.Unlock()
+	if err := a.applyHotkey(a.cfg.Hotkey); err != nil {
+		// A combo owned by another app must not break startup; report it and
+		// keep the stored value so the user can pick another in the drawer.
+		a.emitStatus(fmt.Sprintf("%s: %v", i18n.T(a.lang, "err.hotkey"), err))
+	}
 	// Rules edited in the settings drawer must be live before the first scan.
 	discover.SetExtraKeywords(a.cfg.ExtraKeywords)
 	if a.browsers != nil {
@@ -150,9 +183,28 @@ func (a *App) startup(ctx context.Context) {
 	// 4) Background scan + icon extraction + favicon fetching.
 	go a.scanAsync(false)
 	go a.fetchFavicons()
+
+	// 5) Cold-start --open: open a platform console directly. A short delay
+	//    lets the Wails window finish attaching its WebView before a native
+	//    WebView2 / WebKitGTK window is created alongside it.
+	if startupOpenID != "" {
+		go func() {
+			time.Sleep(300 * time.Millisecond)
+			_ = a.OpenPlatform(startupOpenID)
+		}()
+	}
+	// B2: a self-starting mini window is created after the workbench is up,
+	// so the native WebView never races Wails' own window initialisation.
+	if a.cfg.FloatAutoShow {
+		go func() {
+			time.Sleep(500 * time.Millisecond)
+			_ = a.browsers.OpenFloat()
+		}()
+	}
 }
 
 func (a *App) shutdown(ctx context.Context) {
+	hotkey.Stop()
 	if a.browsers != nil {
 		a.browsers.CloseAll()
 	}
@@ -164,8 +216,27 @@ func (a *App) onSecondInstanceLaunch(data options.SecondInstanceData) {
 	if a.ctx == nil {
 		return
 	}
+	// Launch actions are untrusted input (see Wails single-instance-lock
+	// docs): they only map to fixed show/hide calls, never to a URL or shell.
+	switch parseLaunchAction(data.Args) {
+	case "toggle":
+		a.toggleWorkbench()
+		return
+	case "hide":
+		a.setVisible(false)
+		return
+	case "show":
+		a.setVisible(true)
+		return
+	}
 	runtime.WindowUnminimise(a.ctx)
 	runtime.Show(a.ctx)
+	a.setVisible(true)
+	// A second instance forwards --open <id> to the running workbench; the id
+	// is only looked up in the local platform list, never used as a URL.
+	if id := parseOpenFlag(data.Args); id != "" {
+		go func() { _ = a.OpenPlatform(id) }()
+	}
 }
 
 func (a *App) emit(name string, payload any) {
@@ -440,6 +511,9 @@ func (a *App) Bootstrap() (model.Bootstrap, error) {
 		Lang:           a.lang,
 		LangPreference: a.cfg.Lang,
 		Theme:          a.theme,
+		Material:       a.cfg.Material,
+		GlassAlpha:     a.cfg.GlassAlpha,
+		AutoStart:      autostart.Enabled(),
 		RuleCount:      builtin,
 		Strings:        i18n.Strings(a.lang),
 		Apps:           a.apps,
@@ -498,6 +572,7 @@ func (a *App) SetTheme(preference, effective string) error {
 	eff := normalizeEffective(effective)
 
 	a.mu.Lock()
+	a.effective = eff
 	changed := a.cfg.Theme != pref
 	a.theme = pref
 	a.cfg.Theme = pref
@@ -508,13 +583,9 @@ func (a *App) SetTheme(preference, effective string) error {
 			return err
 		}
 	}
-	if a.browsers != nil {
-		a.browsers.SetTheme(eff)
-	}
-	a.emit(EvtTheme, map[string]string{
-		"preference": pref,
-		"effective":  eff,
-	})
+	// Appearance owns the effective palette: a dark-locked preset must repaint
+	// the native title bars even when the system theme is light.
+	a.emitAppearance("main", eff)
 	if changed {
 		a.emitStatus(i18n.T(a.lang, "status.themeChanged"))
 	}
@@ -965,7 +1036,12 @@ func (a *App) Diagnostics() (model.Diagnostics, error) {
 		Platform:       goruntime.GOOS + "/" + goruntime.GOARCH,
 		Lang:           lang,
 		Theme:          theme,
-		AppDataDir:     store.Root(),
+		Material:        a.cfg.Material,
+		GlassAlpha:      a.cfg.GlassAlpha,
+		FloatMaterial:   a.cfg.FloatMaterial,
+		FloatGlassAlpha: a.cfg.FloatGlassAlpha,
+		AutoStart:       autostart.Enabled(),
+		AppDataDir:      store.Root(),
 		WebViewDataDir: browser.UserDataDir(),
 		AppCount:       appCount,
 		PlatformCount:  platformCount,

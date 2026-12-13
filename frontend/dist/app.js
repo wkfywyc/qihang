@@ -7,6 +7,13 @@ const state = {
   strings: {},
   themePref: '',
   themeEff: 'dark',
+  appearance: null,
+  floatAppearance: null,
+  matches: [],
+  platformStatuses: {},
+  statusOptions: [],
+  hotkeyOptions: [],
+  hotkeySupported: true,
   apps: [],
   platforms: [],
   categories: [],
@@ -355,6 +362,8 @@ function applyI18n() {
   if (state.paletteOpen) renderPaletteResults();
   $('#lang-select').value = state.langPreference || '';
   $('#theme-select').value = state.themePref;
+  renderMaterialOptions();
+  if (state.floatAppearance) renderFloatOptions();
   updateCounts(); // overwrites the {n} template left by data-i18n on #btn-windows
 }
 
@@ -521,6 +530,109 @@ async function resetIcon() {
   renderIconDialog();
 }
 
+/* -------------------------------------------------- D1 match explanations */
+async function refreshMatches() {
+  const m = await call('GetMatchReasons');
+  state.matches = m || [];
+  renderMatches();
+}
+function renderMatches() {
+  const host = $('#drawer-matches');
+  if (!host) return;
+  host.innerHTML = '';
+  if (!state.matches.length) {
+    const p = document.createElement('p');
+    p.className = 'note';
+    p.textContent = t('drawer.matches.empty');
+    host.appendChild(p);
+    return;
+  }
+  for (const m of state.matches) {
+    const row = document.createElement('div');
+    row.className = 'match-row';
+    const name = document.createElement('span');
+    name.className = 'match-name';
+    name.textContent = m.name;
+    const detail = document.createElement('span');
+    detail.className = 'match-detail';
+    detail.textContent = m.manual
+      ? t('match.field.manual')
+      : (m.keyword ? t('match.keyword') + m.keyword + ' · ' : '') + t('match.field') + t(m.fieldKey || 'match.field.none');
+    row.appendChild(name); row.appendChild(detail);
+    host.appendChild(row);
+  }
+}
+
+/* ------------------------------------------------------- F2 global hotkey */
+function renderHotkeyOptions(current) {
+  const sel = $('#hotkey-combo');
+  if (!sel) return;
+  sel.innerHTML = '';
+  state.hotkeyOptions.forEach((k) => {
+    const o = document.createElement('option');
+    o.value = k;
+    o.textContent = t('hotkey.' + k);
+    sel.appendChild(o);
+  });
+  if (current) sel.value = current;
+  sel.disabled = !state.hotkeySupported;
+  const note = $('#hotkey-unsupported');
+  if (note) note.hidden = state.hotkeySupported;
+}
+async function refreshComposition() {
+  const ok = await call('GetBackdropCapable');
+  const note = $('#composited-note');
+  if (note) note.textContent = t(ok === false ? 'settings.compositedOff' : 'settings.compositedOn');
+}
+
+async function refreshHotkey() {
+  const [current, options, ok] = await Promise.all([
+    call('GetHotkey'), call('HotkeyOptions'), call('HotkeySupported'),
+  ]);
+  state.hotkeyOptions = options && options.length ? options : ['none', 'alt+space'];
+  state.hotkeySupported = ok !== false;
+  renderHotkeyOptions(current || 'none');
+}
+
+/* ------------------------------------------------------ D2 local badges */
+async function refreshBadges() {
+  const [statuses, options] = await Promise.all([
+    call('GetPlatformStatuses'), call('StatusOptions'),
+  ]);
+  state.platformStatuses = statuses || {};
+  state.statusOptions = options || [''];
+  renderBadgeForm();
+}
+function renderBadgeForm() {
+  const plat = $('#badge-platform'), stateSel = $('#badge-state');
+  if (!plat || !stateSel) return;
+  const keep = plat.value;
+  plat.innerHTML = '';
+  (state.platforms || []).forEach((p) => {
+    const o = document.createElement('option');
+    o.value = p.id; o.textContent = p.name;
+    plat.appendChild(o);
+  });
+  if (keep && Array.from(plat.options).some((o) => o.value === keep)) plat.value = keep;
+  stateSel.innerHTML = '';
+  state.statusOptions.forEach((k) => {
+    const o = document.createElement('option');
+    o.value = k;
+    o.textContent = k ? t(k) : t('badge.none');
+    stateSel.appendChild(o);
+  });
+  syncBadgeState();
+}
+function syncBadgeState() {
+  const sel = $('#badge-state');
+  if (sel) sel.value = state.platformStatuses[$('#badge-platform').value] || '';
+}
+function saveBadge() {
+  const id = $('#badge-platform').value;
+  const key = $('#badge-state').value;
+  call('SetPlatformStatus', id, key).then(refreshBadges);
+}
+
 /* ------------------------------------------------------------ settings drawer */
 
 function openDrawer() {
@@ -530,6 +642,9 @@ function openDrawer() {
   $('#drawer').setAttribute('aria-hidden', 'false');
   refreshWindows();
   renderStats();
+  refreshMatches();
+  refreshBadges();
+  refreshHotkey();
 }
 
 function closeDrawer() {
@@ -575,6 +690,7 @@ function renderWindows() {
     ext.textContent = '↗';
     ext.title = t('drawer.windows.openExternal');
     ext.addEventListener('click', () => call('OpenPlatformExternal', w.id));
+    if (!w.url) ext.classList.add('hidden'); // mini window has no external URL
     const close = document.createElement('button');
     close.className = 'tool';
     close.textContent = t('drawer.windows.close');
@@ -729,6 +845,159 @@ function effectiveFor(pref) {
   if (pref === 'dark' || pref === 'light') return pref;
   return systemDark() ? 'dark' : 'light';
 }
+
+/* The material presets and all their numbers come from Go on every change.
+   The frontend never owns a second copy of the palette. */
+function specFor(key) {
+  const list = (state.appearance && state.appearance.materials) || [];
+  for (const m of list) if (m.key === key) return m;
+  return null;
+}
+function renderMaterialOptions() {
+  const sel = $('#material-select');
+  if (!sel || !state.appearance) return;
+  sel.innerHTML = '';
+  (state.appearance.materials || []).forEach((m) => {
+    const o = document.createElement('option');
+    o.value = m.key;
+    o.textContent = t(m.nameKey);
+    sel.appendChild(o);
+  });
+  sel.value = state.appearance.selected;
+}
+function clamp01(v) { return Math.max(0, Math.min(1, Number(v) || 0)); }
+
+/* ---------------------------------------------------------- appearance vars
+   One resolver, two scopes. "main" writes to <html>; "float" writes only to
+   its own preview element, so the independent floating-window look can never
+   leak into the workbench CSS. */
+const FOLLOW_VALUE = '__follow__';
+
+function appearanceVars(d) {
+  const base = specFor(d.selected) || {};
+  const sp = Object.assign({}, base, { alpha: d.alpha });
+  // Light/dark is the other axis: an "auto" preset (solid) follows
+  // the resolved effective theme and derives its dark plate from the same
+  // combination rule, not from a second hard-coded palette.
+  const dark = d.effective === 'dark';
+  const auto = sp.theme === 'auto';
+  const tint = (auto && dark) ? [20, 22, 28] : (sp.tint || [255, 255, 255]);
+  const hair = (auto && dark) ? .10 : (sp.hair || 0);
+  const hair2 = (auto && dark) ? .06 : (sp.hair2 || 0);
+  const shadow = (auto && dark) ? clamp01((sp.shadow || 0) * 2.8) : (sp.shadow || 0);
+  // B3: when the OS declines to composite, withdraw the blur and raise the
+  // plate so the UI never becomes a semi-transparent sheet over nothing.
+  // A faint gradient stands in for the frosted grain (same look, different
+  // implementation). When compositing IS active the host window is
+  // transparent, so --glass-bg is the only plate between us and the desktop.
+  const composited = d.composited !== false;
+  const plate = clamp01(composited ? sp.alpha : Math.max(sp.alpha, .86));
+  const plateRGBA = (a) => `rgba(${tint[0]},${tint[1]},${tint[2]},${a})`;
+  const cardRGBA = (a) => dark ? `rgba(255,255,255,${a})` : plateRGBA(a);
+  const white = (a) => `rgba(255,255,255,${clamp01(a)})`;
+  const tile = clamp01((auto && dark) ? .10 : (sp.tile != null ? sp.tile : plate + .16));
+  return { sp, dark, composited, vars: {
+    '--glass-bg': plateRGBA(plate),
+    '--glass-surface': plateRGBA(clamp01(plate + (dark ? .14 : .20))),
+    '--glass-card': cardRGBA(tile),
+    '--glass-card-hover': cardRGBA(clamp01(tile + .10)),
+    '--glass-border': white(hair),
+    '--glass-hair': white(hair),
+    '--glass-hair2': white(hair2),
+    '--glass-shadow-color': `rgba(0,0,0,${clamp01(shadow)})`,
+    '--glass-shadow': `0 12px 40px rgba(0,0,0,${clamp01(shadow)})`,
+    '--glass-blur': composited ? `${sp.blur || 0}px` : '0px',
+    '--glass-sat': composited ? String(sp.sat || 1) : '1',
+    '--glass-grain': String(clamp01(sp.grain)),
+    '--glass-grain-fallback': composited ? 'none' : (dark
+      ? 'linear-gradient(135deg, rgba(255,255,255,.06), rgba(255,255,255,0) 42%, rgba(255,255,255,.03))'
+      : 'linear-gradient(135deg, rgba(255,255,255,.30), rgba(255,255,255,0) 42%, rgba(16,24,40,.035))'),
+    '--glass-text': dark ? '#eef1f6' : '#1c2028',
+    '--glass-muted': dark ? '#a8b0c0' : '#5b6472',
+  } };
+}
+function applyVars(style, vars) {
+  Object.keys(vars).forEach((k) => style.setProperty(k, vars[k]));
+}
+
+/* --------------------------------------------------------- float scope UI */
+function renderFloatOptions() {
+  const sel = $('#float-material-select');
+  if (!sel || !state.floatAppearance) return;
+  sel.innerHTML = '';
+  const first = document.createElement('option');
+  first.value = FOLLOW_VALUE;
+  first.textContent = t('settings.floatFollowOption');
+  sel.appendChild(first);
+  (state.floatAppearance.materials || []).forEach((m) => {
+    const o = document.createElement('option');
+    o.value = m.key;
+    o.textContent = t(m.nameKey);
+    sel.appendChild(o);
+  });
+}
+function paintFloatAppearance(d) {
+  if (!d) return;
+  state.floatAppearance = d;
+  const { sp, vars } = appearanceVars(d);
+  const preview = $('#float-preview');
+  if (preview) {
+    applyVars(preview.style, vars);
+    preview.dataset.frosted = sp.frosted ? 'true' : 'false';
+    preview.dataset.theme = d.effective;
+  }
+  const sel = $('#float-material-select');
+  if (sel && sel.options.length === 0) renderFloatOptions();
+  if (sel) sel.value = d.follows ? FOLLOW_VALUE : d.selected;
+  const follow = $('#float-follow');
+  if (follow) follow.checked = d.follows;
+  const slider = $('#float-glass-alpha');
+  if (slider) {
+    slider.value = String(Math.round(d.alpha * 100));
+    slider.disabled = d.follows;
+  }
+  const show = $('.float-alpha-row');
+  if (show) show.classList.toggle('disabled', d.follows);
+  const val = $('#float-glass-alpha-value');
+  if (val) val.textContent = Number(d.alpha).toFixed(2);
+}
+function previewFloatAlpha(a) {
+  if (!state.floatAppearance) return;
+  paintFloatAppearance(Object.assign({}, state.floatAppearance, { alpha: a }));
+}
+function commitFloatAppearance(key, alpha) {
+  call('SetFloatAppearance', key, alpha, effectiveFor(state.themePref));
+}
+
+/* --------------------------------------------------------- main scope UI */
+function paintAppearance(d) {
+  if (!d) return;
+  if (d.scope === 'float') { paintFloatAppearance(d); return; }
+  state.appearance = d;
+  const { sp, vars, composited } = appearanceVars(d);
+  applyVars(document.documentElement.style, vars);
+  document.documentElement.dataset.composited = composited ? 'true' : 'false';
+  document.documentElement.dataset.material = d.selected;
+  document.documentElement.dataset.frosted = sp.frosted ? 'true' : 'false';
+  const sel = $('#material-select');
+  if (sel && sel.options.length === 0) renderMaterialOptions();
+  if (sel) sel.value = d.selected;
+  const slider = $('#glass-alpha');
+  if (slider) slider.value = String(Math.round(d.alpha * 100));
+  const val = $('#glass-alpha-value');
+  if (val) val.textContent = Number(d.alpha).toFixed(2);
+  paintTheme(state.themePref, d.effective);
+}
+
+/* Dragging the slider repaints instantly without a single config write. */
+function previewAlpha(a) {
+  if (!state.appearance) return;
+  paintAppearance(Object.assign({}, state.appearance, { alpha: a }));
+}
+function commitAppearance(key, alpha) {
+  call('SetAppearance', key, alpha, effectiveFor(state.themePref));
+}
+
 function paintTheme(pref, eff) {
   state.themePref = pref || '';
   state.themeEff = eff || effectiveFor(state.themePref);
@@ -738,12 +1007,47 @@ function paintTheme(pref, eff) {
 }
 function applyTheme(pref, eff) {
   paintTheme(pref, eff);
-  call('SetTheme', state.themePref, state.themeEff);
+  call('SetTheme', state.themePref, eff);
 }
 function quickToggleTheme() {
   const next = state.themeEff === 'dark' ? 'light' : 'dark';
+  const sp = specFor(state.appearance && state.appearance.selected);
+  // Presets that lock light/dark must yield, or the ☾/☀ button looks broken.
+  if (sp && (sp.theme === 'dark' || sp.theme === 'light')) {
+    commitAppearance('solid', state.appearance.alpha);
+  }
   applyTheme(next, next); // an explicit choice, no longer following the OS
 }
+
+/* ------------------------------------------------------------- click wiggle
+   One delegated capture-phase listener covers every control, including tiles
+   rebuilt by renderApps / renderPlatforms. The icon (not the frame) sways for
+   two beats; suppressed clicks from long-press drag never animate. */
+function wiggleIcon(el) {
+  if (!el) return;
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  el.classList.remove('wiggle');
+  void el.offsetWidth; // force a restart when the same control is clicked twice
+  el.classList.add('wiggle');
+  const done = () => {
+    el.classList.remove('wiggle');
+    el.removeEventListener('animationend', done);
+  };
+  el.addEventListener('animationend', done);
+}
+function wiggleTarget(from) {
+  if (!from || !from.closest) return null;
+  const host = from.closest('.tile, .tool, .status-btn, .tab, .icon-btn, .palette-row, .context-menu button');
+  if (!host) return null;
+  if (host.classList.contains('tile')) {
+    return host.querySelector('img, .placeholder, .plus');
+  }
+  return host; // status-bar glyphs and icon buttons are themselves the symbol
+}
+document.addEventListener('click', (e) => {
+  if (Date.now() < state.suppressClickUntil || state.dragging) return;
+  wiggleIcon(wiggleTarget(e.target));
+}, true);
 
 /* ------------------------------------------------------------------ bindings */
 
@@ -790,6 +1094,57 @@ function bindUI() {
   $('#theme-select').addEventListener('change', (e) => {
     applyTheme(e.target.value, effectiveFor(e.target.value));
   });
+  $('#material-select').addEventListener('change', (e) => {
+    commitAppearance(e.target.value, state.appearance ? state.appearance.alpha : 0);
+  });
+  $('#glass-alpha').addEventListener('input', (e) => {
+    previewAlpha(Number(e.target.value) / 100);
+  });
+  $('#glass-alpha').addEventListener('change', (e) => {
+    const a = Number(e.target.value) / 100;
+    previewAlpha(a);
+    commitAppearance(state.appearance ? state.appearance.selected : 'solid', a);
+  });
+  $('#hotkey-combo').addEventListener('change', (e) => {
+    call('SetHotkey', e.target.value).then(() => call('GetHotkey')).then((v) => {
+      if (v !== undefined) renderHotkeyOptions(v); // revert if registration failed
+    });
+  });
+  $('#btn-toggle-float').addEventListener('click', () => call('ToggleFloat'));
+  $('#float-auto-show').addEventListener('change', (e) => {
+    call('SetFloatAutoShow', e.target.checked).then(() => {
+      call('GetFloatAutoShow').then((v) => { if (v !== undefined) e.target.checked = v; });
+    });
+  });
+  $('#auto-start').addEventListener('change', (e) => {
+    call('SetAutoStart', e.target.checked).then(() => {
+      // The OS is authoritative: revert the checkbox if the write failed.
+      call('GetAutoStart').then((v) => { if (v !== undefined) e.target.checked = v; });
+    });
+  });
+  $('#float-material-select').addEventListener('change', (e) => {
+    const key = e.target.value;
+    if (key === FOLLOW_VALUE) {
+      commitFloatAppearance(FOLLOW_VALUE, 0);
+      return;
+    }
+    commitFloatAppearance(key, state.floatAppearance ? state.floatAppearance.alpha : 0);
+  });
+  $('#float-follow').addEventListener('change', (e) => {
+    if (e.target.checked) commitFloatAppearance(FOLLOW_VALUE, 0);
+    else commitFloatAppearance(
+      state.floatAppearance ? state.floatAppearance.selected : 'solid',
+      state.floatAppearance ? state.floatAppearance.alpha : 0);
+  });
+  $('#float-glass-alpha').addEventListener('input', (e) => {
+    previewFloatAlpha(Number(e.target.value) / 100);
+  });
+  $('#float-glass-alpha').addEventListener('change', (e) => {
+    const a = Number(e.target.value) / 100;
+    previewFloatAlpha(a);
+    commitFloatAppearance(
+      state.floatAppearance ? state.floatAppearance.selected : 'solid', a);
+  });
 
   $('#btn-close-all-windows').addEventListener('click', () => call('CloseAllWindows'));
   $('#btn-add-keyword').addEventListener('click', addKeyword);
@@ -799,6 +1154,12 @@ function bindUI() {
   $('#btn-refresh-icons').addEventListener('click', () => call('RefreshFavicons'));
   $('#btn-reset-platforms').addEventListener('click', () => call('ResetPlatforms'));
   $('#btn-copy-diag').addEventListener('click', copyDiagnostics);
+  $('#btn-export-config').addEventListener('click', () => call('ExportConfig'));
+  $('#btn-import-config').addEventListener('click', () => call('ImportConfig').then(() => {
+    refreshMatches(); refreshBadges(); refreshHotkey();
+  }));
+  $('#badge-platform').addEventListener('change', syncBadgeState);
+  $('#btn-save-badge').addEventListener('click', saveBadge);
 
   $('#palette-input').addEventListener('input', () => { state.paletteIndex = 0; renderPaletteResults(); });
   $('#palette-input').addEventListener('keydown', (e) => {
@@ -880,8 +1241,14 @@ function scheduleRerender() {
 
 function bindEvents() {
   const rt = window.runtime;
-  rt.EventsOn('apps:list', (apps) => { state.apps = apps || []; renderApps(); updateCounts(); });
-  rt.EventsOn('platforms:list', (list) => { state.platforms = list || []; renderPlatforms(); updateCounts(); });
+  rt.EventsOn('apps:list', (apps) => {
+    state.apps = apps || []; renderApps(); updateCounts();
+    if (state.drawerOpen) refreshMatches();
+  });
+  rt.EventsOn('platforms:list', (list) => {
+    state.platforms = list || []; renderPlatforms(); updateCounts();
+    if (state.drawerOpen) renderBadgeForm();
+  });
   rt.EventsOn('icons:ready', (map) => {
     Object.assign(state.icons, map || {});
     renderApps();
@@ -916,6 +1283,10 @@ function bindEvents() {
   rt.EventsOn('theme:changed', (d) => {
     if (!d) return;
     paintTheme(d.preference, d.effective); // no SetTheme call back: avoids a loop
+  });
+  rt.EventsOn('appearance:changed', (d) => {
+    if (!d) return;
+    paintAppearance(d); // Go is authoritative: no SetAppearance call back
   });
   rt.EventsOn('windows:changed', (d) => {
     state.windows = d || [];
@@ -971,6 +1342,16 @@ function waitForRuntime() {
     state.apps.forEach((a) => { if (a.iconData) state.icons[a.id] = a.iconData; });
   }
   applyTheme(b ? b.theme || '' : '', effectiveFor(b ? b.theme || '' : ''));
+  const eff = effectiveFor(b ? b.theme || '' : '');
+  const ap = await call('GetAppearance', eff);
+  if (ap) paintAppearance(ap);
+  const fp = await call('GetFloatAppearance', eff);
+  if (fp) paintFloatAppearance(fp);
+  const auto = await call('GetAutoStart');
+  $('#auto-start').checked = !!auto;
+  $('#float-auto-show').checked = !!(await call('GetFloatAutoShow'));
+  await refreshHotkey();
+  await refreshComposition();
   renderAll();
   refreshWindows();
   if (window.matchMedia) {

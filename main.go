@@ -2,8 +2,11 @@ package main
 
 import (
 	"embed"
+	"io/fs"
 	"log"
+	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -11,6 +14,8 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/linux"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 
+	"qihang/internal/browser"
+	"qihang/internal/model"
 	"qihang/internal/platforms"
 	"qihang/internal/store"
 )
@@ -21,9 +26,74 @@ var assets embed.FS
 //go:embed platforms.json
 var defaultPlatforms []byte
 
+// startupOpenID is set from --open on a cold start. A second instance delivers
+// its args through OnSecondInstanceLaunch instead (see app.go).
+var startupOpenID string
+
+// parseOpenFlag accepts both "--open <id>" and "--open=<id>". It never
+// executes anything: the value is only ever looked up in the platform list.
+func parseOpenFlag(args []string) string {
+	for i, v := range args {
+		if v == "--open" && i+1 < len(args) {
+			return strings.TrimSpace(args[i+1])
+		}
+		if strings.HasPrefix(v, "--open=") {
+			return strings.TrimSpace(strings.TrimPrefix(v, "--open="))
+		}
+	}
+	return ""
+}
+
+// parseLaunchAction maps the fixed set of second-instance actions. Anything
+// else is ignored: no argument is ever interpreted as a command or a path.
+func parseLaunchAction(args []string) string {
+	for _, v := range args {
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "--toggle":
+			return "toggle"
+		case "--hide":
+			return "hide"
+		case "--show":
+			return "show"
+		}
+	}
+	return ""
+}
+
+// startupBackdrop resolves the ONE Wails window's native material before
+// wails.Run: Wails v2 has no runtime BackdropType setter, so this is the only
+// chance to ask the OS for a transparent host window. Native platform/mini
+// windows are switchable at runtime (see app_backdrop.go / backdrop_*.go).
+// A missing/corrupt config or an unsupported OS falls back to solid.
+func startupBackdrop() (windows.BackdropType, bool) {
+	var cfg model.Config
+	if ok, err := store.ReadJSON(store.ConfigFile, &cfg); err != nil || ok {
+		return windows.None, false
+	}
+	spec, _ := model.ResolveMaterial(model.NormalizeMaterial(cfg.Material), cfg.GlassAlpha)
+	b := browser.BackdropForMaterial(spec.Key, spec.Frosted)
+	if !browser.IsTranslucent(b) || !browser.BackdropCapable() {
+		return windows.None, false
+	}
+	return windows.BackdropType(b), true
+}
+
 func main() {
+	startupOpenID = parseOpenFlag(os.Args[1:])
+	// The mini window is a plain native WebView, so it cannot use Wails'
+	// assetserver. Give browser the same embedded tree over loopback only.
+	if tree, err := fs.Sub(assets, "frontend/dist"); err == nil {
+		browser.SetFrontendFS(tree)
+	}
 	app := NewApp()
 	platforms.SetDefaults(defaultPlatforms)
+	backdrop, translucent := startupBackdrop()
+	// Wails only exposes the host window behind the webview when the startup
+	// background alpha is 0; an opaque RGBA here would defeat Acrylic/Mica.
+	bgAlpha := uint8(255)
+	if translucent {
+		bgAlpha = 0
+	}
 
 	err := wails.Run(&options.App{
 		Title:     "qihang",
@@ -32,7 +102,7 @@ func main() {
 		MinWidth:  900,
 		MinHeight: 600,
 		Frameless: true,
-		BackgroundColour: &options.RGBA{R: 15, G: 17, B: 21, A: 255},
+		BackgroundColour: &options.RGBA{R: 15, G: 17, B: 21, A: bgAlpha},
 		AssetServer: &assetserver.Options{Assets: assets},
 
 		CSSDragProperty: "--wails-draggable",
@@ -57,8 +127,11 @@ func main() {
 
 		// Platform options are plain structs on every OS; no GOOS branching.
 		Windows: &windows.Options{
-			WebviewUserDataPath: filepath.Join(store.Root(), "webview-main"),
-			Theme:               windows.SystemDefault,
+			WebviewUserDataPath:  filepath.Join(store.Root(), "webview-main"),
+			Theme:                windows.SystemDefault,
+			WebviewIsTransparent: translucent,
+			WindowIsTranslucent:  translucent,
+			BackdropType:         backdrop,
 		},
 		Linux: &linux.Options{
 			ProgramName:      "qihang",

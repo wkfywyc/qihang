@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 
+	"qihang/internal/i18n"
 	"qihang/internal/model"
 	"qihang/internal/store"
 )
@@ -31,6 +32,10 @@ type NativeWindow interface {
 	// is genuinely global and does not leave already-open windows in the old
 	// language (a real requirement of acceptance criterion 6).
 	ApplyLang(lang string)
+	// SetBackdrop opts this window into (or out of) OS-level transparent
+	// composition. It is a runtime operation on our native windows; the one
+	// Wails window is configured once at creation in main.go.
+	SetBackdrop(b Backdrop)
 }
 
 // Manager keeps one window per platform id: repeated clicks focus the existing
@@ -39,9 +44,11 @@ type Manager struct {
 	mu       sync.Mutex
 	windows  map[string]NativeWindow
 	infos    map[string]model.WindowInfo
-	lang     string
-	theme    string
-	onChange func()
+	lang          string
+	theme         string
+	backdrop      Backdrop
+	floatBackdrop Backdrop
+	onChange      func()
 }
 
 // SetOnChange registers a notification fired whenever the open-window set
@@ -65,8 +72,10 @@ func NewManager(lang string) *Manager {
 	return &Manager{
 		windows: map[string]NativeWindow{},
 		infos:   map[string]model.WindowInfo{},
-		lang:    lang,
-		theme:   "dark",
+		lang:          lang,
+		theme:         "dark",
+		backdrop:      BackdropNone,
+		floatBackdrop: BackdropNone,
 	}
 }
 
@@ -101,6 +110,37 @@ func (m *Manager) SetTheme(theme string) {
 	}
 }
 
+// SetBackdrop applies a native material to every already-open native window
+// and remembers it for windows opened later. A change of preset must not leave
+// one platform window on Acrylic while its sibling is on Mica.
+func (m *Manager) SetBackdrop(b Backdrop) {
+	m.mu.Lock()
+	m.backdrop = b
+	ws := make([]NativeWindow, 0, len(m.windows))
+	for id, w := range m.windows {
+		if id != FloatWindowID {
+			ws = append(ws, w)
+		}
+	}
+	m.mu.Unlock()
+	for _, w := range ws {
+		w.SetBackdrop(b)
+	}
+}
+
+// SetFloatBackdrop changes only the mini window's native material, so the
+// independent float appearance (TODO.md section C) really is independent of
+// the platform windows and the workbench.
+func (m *Manager) SetFloatBackdrop(b Backdrop) {
+	m.mu.Lock()
+	m.floatBackdrop = b
+	w := m.windows[FloatWindowID]
+	m.mu.Unlock()
+	if w != nil {
+		w.SetBackdrop(b)
+	}
+}
+
 // Open focuses an existing window or creates a new frameless one.
 func (m *Manager) Open(p model.Platform) error {
 	m.mu.Lock()
@@ -109,10 +149,10 @@ func (m *Manager) Open(p model.Platform) error {
 		w.Focus()
 		return nil
 	}
-	theme := m.theme
+	theme, backdrop := m.theme, m.backdrop
 	m.mu.Unlock()
 
-	w, err := openPlatformWindow(p, m.lang, theme, func() {
+	w, err := openPlatformWindow(p, m.lang, theme, backdrop, func() {
 		m.mu.Lock()
 		delete(m.windows, p.ID)
 		delete(m.infos, p.ID)
@@ -136,6 +176,59 @@ func (m *Manager) Open(p model.Platform) error {
 	m.notify()
 	return nil
 }
+
+// OpenFloat shows the always-on-top mini workbench. It is a third native
+// window type (not a platform console), so it gets its own id in the shared
+// registry but still flows through windows:changed, the tray, ApplyTheme and
+// ApplyLang exactly like the platform windows.
+func (m *Manager) OpenFloat() error {
+	m.mu.Lock()
+	if w, ok := m.windows[FloatWindowID]; ok {
+		m.mu.Unlock()
+		w.Focus()
+		return nil
+	}
+	lang, theme, backdrop := m.lang, m.theme, m.floatBackdrop
+	m.mu.Unlock()
+
+	url, err := FrontendURL()
+	if err != nil {
+		return fmt.Errorf("mini window assets: %w", err)
+	}
+	w, err := openFloatWindow(lang, theme, backdrop, url, func() {
+		m.mu.Lock()
+		delete(m.windows, FloatWindowID)
+		delete(m.infos, FloatWindowID)
+		m.mu.Unlock()
+		m.notify()
+	})
+	if err != nil {
+		return fmt.Errorf("create mini window: %w", err)
+	}
+	m.mu.Lock()
+	if existing, ok := m.windows[FloatWindowID]; ok {
+		m.mu.Unlock()
+		w.Close()
+		existing.Focus()
+		return nil
+	}
+	m.windows[FloatWindowID] = w
+	m.infos[FloatWindowID] = model.WindowInfo{
+		ID: FloatWindowID, Name: i18n.T(lang, "float.windowTitle"), URL: "",
+	}
+	m.mu.Unlock()
+	m.notify()
+	return nil
+}
+
+func (m *Manager) HasFloat() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.windows[FloatWindowID]
+	return ok
+}
+
+func (m *Manager) CloseFloat() { m.CloseWindow(FloatWindowID) }
 
 // Info returns a stable, sorted snapshot of the open platform windows. The
 // bottom-right tray uses it to make frameless windows discoverable again.

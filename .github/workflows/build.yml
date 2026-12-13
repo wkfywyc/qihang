@@ -1,0 +1,115 @@
+name: build
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GO_VERSION: '1.22.12'
+  WAILS_VERSION: 'v2.10.2'
+  GOTOOLCHAIN: 'go1.22.12'
+
+jobs:
+  # PRs only run this job; it needs no Go toolchain and no platform runners.
+  static-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Static self-check
+        run: python3 build/check.py
+
+  build-windows:
+    if: github.event_name != 'pull_request'
+    needs: static-check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Resolve modules
+        run: go mod tidy
+      - name: Install Wails CLI
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@${{ env.WAILS_VERSION }}
+      - name: Build
+        shell: bash
+        run: |
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          wails build -platform windows/amd64 -o qihang.exe
+      - name: Inno Setup installer
+        shell: pwsh
+        run: |
+          $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { throw 'Inno Setup 6 not found on runner' }
+          & $iscc build\windows\qihang.iss
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: qihang-windows
+          path: |
+            build/bin/qihang.exe
+            build/dist/qihang-setup.exe
+      - name: Attach to Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            build/bin/qihang.exe
+            build/dist/qihang-setup.exe
+
+  build-linux:
+    if: github.event_name != 'pull_request'
+    needs: static-check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: System dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev librsvg2-bin
+      # ubuntu-latest (24.04) only ships webkit2gtk-4.1; the cgo preamble
+      # pins 4.0, so provide a local pkg-config alias for the build only.
+      - name: Alias webkit2gtk-4.0.pc -> 4.1
+        run: |
+          mkdir -p "$RUNNER_TEMP/pkgconfig"
+          pc="$(pkg-config --variable=pcfiledir webkit2gtk-4.1)/webkit2gtk-4.1.pc"
+          sed 's/webkit2gtk-4\.1/webkit2gtk-4.0/g; s/Name: .*/Name: webkit2gtk-4.0 (alias)/' \
+            "$pc" > "$RUNNER_TEMP/pkgconfig/webkit2gtk-4.0.pc"
+          echo "PKG_CONFIG_PATH=$RUNNER_TEMP/pkgconfig" >> "$GITHUB_ENV"
+      - name: Resolve modules
+        run: go mod tidy
+      - name: Install Wails CLI
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@${{ env.WAILS_VERSION }}
+      - name: Build
+        run: |
+          export PATH="$PATH:$(go env GOPATH)/bin"
+          wails build -platform linux/amd64 -o qihang
+      - name: AppImage and .deb
+        run: bash build/linux/build-packages.sh
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: qihang-linux
+          path: |
+            build/bin/qihang
+            build/dist/*.AppImage
+            build/dist/*.deb
+      - name: Attach to Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            build/bin/qihang
+            build/dist/*.AppImage
+            build/dist/*.deb

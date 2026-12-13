@@ -88,14 +88,100 @@
             <option value="light" data-i18n="settings.themeLight"></option>
           </select>
         </div>
+        <div class="field-row">
+          <label data-i18n="settings.material"></label>
+          <select id="material-select"></select>
+        </div>
+        <p class="note" data-i18n="settings.materialHint"></p>
+        <p class="note" id="composited-note"></p>
+        <div class="field-row alpha-row">
+          <label data-i18n="settings.glassAlpha"></label>
+          <input id="glass-alpha" type="range" min="20" max="100" step="1" value="58">
+          <span class="alpha-value" id="glass-alpha-value">0.58</span>
+        </div>
+        <p class="note" data-i18n="settings.glassAlphaHint"></p>
         <p class="note" data-i18n="settings.themeHint"></p>
         <p class="note" data-i18n="settings.note"></p>
+      </section>
+
+      <section class="drawer-section">
+        <h4 data-i18n="settings.startup"></h4>
+        <label class="check-row">
+          <input type="checkbox" id="auto-start">
+          <span data-i18n="settings.autoStart"></span>
+        </label>
+        <p class="note" data-i18n="settings.autoStartHint"></p>
+        <div class="field-row">
+          <label data-i18n="settings.hotkey"></label>
+          <select id="hotkey-combo"></select>
+        </div>
+        <p class="note" data-i18n="settings.hotkeyHint"></p>
+        <p class="note" id="hotkey-unsupported" data-i18n="settings.hotkeyUnsupported" hidden></p>
+        <label class="check-row">
+          <input type="checkbox" id="float-auto-show">
+          <span data-i18n="settings.floatAutoShow"></span>
+        </label>
+        <p class="note" data-i18n="settings.floatAutoShowHint"></p>
+        <div class="drawer-actions">
+          <button class="tool" id="btn-toggle-float" data-i18n="settings.floatNow"></button>
+        </div>
+      </section>
+
+      <section class="drawer-section">
+        <h4 data-i18n="settings.floatAppearance"></h4>
+        <div class="field-row">
+          <label data-i18n="settings.material"></label>
+          <select id="float-material-select"></select>
+        </div>
+        <label class="check-row">
+          <input type="checkbox" id="float-follow">
+          <span data-i18n="settings.floatFollow"></span>
+        </label>
+        <div class="field-row alpha-row float-alpha-row">
+          <label data-i18n="settings.glassAlpha"></label>
+          <input id="float-glass-alpha" type="range" min="20" max="100" step="1" value="58">
+          <span class="alpha-value" id="float-glass-alpha-value">0.58</span>
+        </div>
+        <div class="float-preview" id="float-preview">
+          <div class="float-preview-bar">
+            <span class="float-dot"></span><span class="float-dot"></span><span class="float-dot"></span>
+            <span class="float-preview-actions">↗ ×</span>
+          </div>
+          <div class="float-preview-body">
+            <span class="float-tile"><i style="background:#7C5CFF">C</i></span>
+            <span class="float-tile"><i style="background:#006EFF">Z</i></span>
+            <span class="float-tile"><i style="background:#00B894">元</i></span>
+          </div>
+        </div>
+        <p class="note" data-i18n="settings.floatHint"></p>
       </section>
 
       <section class="drawer-section">
         <h4 data-i18n="drawer.search"></h4>
         <p class="note" id="drawer-search-hint"></p>
         <button class="tool" id="btn-open-search" data-i18n="search.title"></button>
+      </section>
+
+      <section class="drawer-section">
+        <h4 data-i18n="drawer.matches"></h4>
+        <p class="note" data-i18n="drawer.matches.hint"></p>
+        <div id="drawer-matches" class="match-list"></div>
+      </section>
+
+      <section class="drawer-section">
+        <h4 data-i18n="drawer.badges"></h4>
+        <p class="note" data-i18n="drawer.badges.hint"></p>
+        <div class="field-row">
+          <label data-i18n="badge.platform"></label>
+          <select id="badge-platform"></select>
+        </div>
+        <div class="field-row">
+          <label data-i18n="badge.state"></label>
+          <select id="badge-state"></select>
+        </div>
+        <div class="drawer-actions">
+          <button class="tool" id="btn-save-badge" data-i18n="badge.save"></button>
+        </div>
       </section>
 
       <section class="drawer-section">
@@ -128,6 +214,8 @@
           <button class="tool" id="btn-refresh-icons" data-i18n="drawer.data.refreshIcons"></button>
           <button class="tool" id="btn-reset-platforms" data-i18n="drawer.data.resetPlatforms"></button>
           <button class="tool" id="btn-copy-diag" data-i18n="drawer.data.copyDiag"></button>
+          <button class="tool" id="btn-export-config" data-i18n="drawer.data.exportConfig"></button>
+          <button class="tool" id="btn-import-config" data-i18n="drawer.data.importConfig"></button>
         </div>
       </section>
 

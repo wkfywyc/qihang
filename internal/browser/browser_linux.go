@@ -18,7 +18,10 @@ extern void qihangGoWindowReady(void* win, char* id);
 extern void qihang_browser_new_async(char* title, char* url, char* base,
                                      char* userDataDir, char* id,
                                      char* externalLabel, char* minLabel,
-                                     char* closeLabel, char* guard, char* theme);
+                                     char* closeLabel, char* guard, char* theme,
+                                     int isFloat, int backdrop);
+extern void qihang_browser_set_backdrop_async(void* win, int kind);
+extern int  qihang_browser_rgba_supported(void);
 extern void qihang_browser_focus_async(void* win);
 extern void qihang_browser_close_async(void* win);
 extern void qihang_browser_apply_theme_async(void* win, char* theme);
@@ -138,7 +141,7 @@ func qihangGoWindowReady(win unsafe.Pointer, id *C.char) {
 	}
 }
 
-func openPlatformWindow(p model.Platform, lang, theme string, onClosed func()) (NativeWindow, error) {
+func openPlatformWindow(p model.Platform, lang, theme string, backdrop Backdrop, onClosed func()) (NativeWindow, error) {
 	if theme != "light" {
 		theme = "dark"
 	}
@@ -183,7 +186,7 @@ func openPlatformWindow(p model.Platform, lang, theme string, onClosed func()) (
 
 	// GTK is not thread-safe: creation is scheduled onto the existing GTK main
 	// loop (started by the Wails workbench window) via g_idle_add.
-	C.qihang_browser_new_async(cTitle, cURL, cBase, cData, cID, cExt, cMin, cClose, cGuard, cTheme)
+	C.qihang_browser_new_async(cTitle, cURL, cBase, cData, cID, cExt, cMin, cClose, cGuard, cTheme, 0, C.int(backdrop))
 
 	select {
 	case win := <-ch:
@@ -199,5 +202,71 @@ func openPlatformWindow(p model.Platform, lang, theme string, onClosed func()) (
 		delete(closeHooks, p.ID) // a stale hook could close a newer window
 		closeMu.Unlock()
 		return nil, fmt.Errorf("timed out creating WebKitGTK window")
+	}
+}
+
+// openFloatWindow creates the always-on-top mini workbench on Linux. It shares
+// the GTK/WebKitGTK construction path with platform windows (isFloat=1), so
+// keep-above, the draggable custom titlebar and the small default size are the
+// only differences.
+func openFloatWindow(lang, theme string, backdrop Backdrop, url string, onClosed func()) (NativeWindow, error) {
+	if theme != "light" {
+		theme = "dark"
+	}
+	title := i18n.T(lang, "float.windowTitle")
+	if title == "float.windowTitle" {
+		title = "Qihang mini"
+	}
+	extLabel := i18n.T(lang, "browser.openExternal")
+	minLabel := i18n.T(lang, "browser.minimize")
+	closeLabel := i18n.T(lang, "browser.close")
+
+	ch := make(chan unsafe.Pointer, 1)
+	readyMu.Lock()
+	readyChans[FloatWindowID] = ch
+	readyMu.Unlock()
+	closeMu.Lock()
+	closeHooks[FloatWindowID] = onClosed
+	closeMu.Unlock()
+
+	cTitle := C.CString(title)
+	cURL := C.CString(url)
+	cBase := C.CString(url)
+	cData := C.CString(UserDataDir())
+	cID := C.CString(FloatWindowID)
+	cExt := C.CString(extLabel)
+	cMin := C.CString(minLabel)
+	cClose := C.CString(closeLabel)
+	cGuard := C.CString(NavigationGuard)
+	cTheme := C.CString(theme)
+	defer func() {
+		C.free(unsafe.Pointer(cTitle))
+		C.free(unsafe.Pointer(cURL))
+		C.free(unsafe.Pointer(cBase))
+		C.free(unsafe.Pointer(cData))
+		C.free(unsafe.Pointer(cID))
+		C.free(unsafe.Pointer(cExt))
+		C.free(unsafe.Pointer(cMin))
+		C.free(unsafe.Pointer(cClose))
+		C.free(unsafe.Pointer(cGuard))
+		C.free(unsafe.Pointer(cTheme))
+	}()
+
+	C.qihang_browser_new_async(cTitle, cURL, cBase, cData, cID, cExt, cMin, cClose, cGuard, cTheme, 1, C.int(backdrop))
+
+	select {
+	case win := <-ch:
+		if win == nil {
+			return nil, fmt.Errorf("WebKitGTK mini window creation failed")
+		}
+		return &nativeWindow{ptr: win, name: title}, nil
+	case <-time.After(8 * time.Second):
+		readyMu.Lock()
+		delete(readyChans, FloatWindowID)
+		readyMu.Unlock()
+		closeMu.Lock()
+		delete(closeHooks, FloatWindowID)
+		closeMu.Unlock()
+		return nil, fmt.Errorf("timed out creating WebKitGTK mini window")
 	}
 }

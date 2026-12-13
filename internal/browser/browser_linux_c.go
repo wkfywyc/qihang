@@ -18,6 +18,8 @@ extern void qihangGoWindowReady(void* win, char* id);
 typedef struct {
     char *title, *url, *base, *userDataDir, *id;
     char *externalLabel, *minLabel, *closeLabel, *guard, *theme;
+    int isFloat;
+    int backdrop;
 } BrowserArgs;
 
 static void free_args(BrowserArgs *a) {
@@ -48,6 +50,39 @@ static void apply_theme(GtkWidget *win, const char *theme) {
     }
     gtk_widget_override_background_color(bar, GTK_STATE_FLAG_NORMAL, &bg);
     gtk_container_foreach(GTK_CONTAINER(bar), set_child_fg, &fg);
+}
+
+/* B3: true only when the display really provides a 32-bit rgba visual and a
+   compositor. Without it GTK falls back to an opaque visual and
+   app-paintable would produce a black window. */
+static int qihang_rgba_supported(void) {
+    GdkScreen *screen = gdk_screen_get_default();
+    return screen && gdk_screen_get_rgba_visual(screen) != NULL;
+}
+
+static void qihang_set_webview_bg(GtkWidget *win, int transparent) {
+    GtkWidget *wv = GTK_WIDGET(g_object_get_data(G_OBJECT(win), "qihang-wv"));
+    if (!wv) return;
+    GdkRGBA c;
+    if (transparent) gdk_rgba_parse(&c, "rgba(0,0,0,0)");
+    else gdk_rgba_parse(&c, "#ffffff");
+    webkit_web_view_set_background_color(WEBKIT_WEB_VIEW(wv), &c);
+}
+
+/* Runtime switch: gtk_widget_set_visual must happen BEFORE realise, so the
+   rgba visual is chosen in create_window_impl from the initial backdrop.
+   Here we can only toggle app-paintable and the WebView background. The
+   platform-window WebView stays OPAQUE on purpose (console text / API keys /
+   billing must never sit on a transparent surface); only the self-drawn
+   32px bar and the mini window's own plate see the desktop. */
+static void qihang_apply_backdrop(GtkWidget *win, int kind) {
+    if (!win || !g_object_get_data(G_OBJECT(win), "qihang-rgba")) return;
+    int on = (kind == 2 || kind == 3 || kind == 4);
+    gtk_widget_set_app_paintable(win, on ? TRUE : FALSE);
+    if (g_object_get_data(G_OBJECT(win), "qihang-isfloat")) {
+        qihang_set_webview_bg(win, on);
+    }
+    gtk_widget_queue_draw(win);
 }
 
 static void on_min_clicked(GtkButton *b, gpointer data) {
@@ -104,10 +139,25 @@ static void *create_window_impl(BrowserArgs *a) {
     // calls run on that GTK main loop via g_idle_add.
 
     GtkWidget *win = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+    int wantBackdrop = (a->backdrop == 2 || a->backdrop == 3 || a->backdrop == 4);
+    if (wantBackdrop && qihang_rgba_supported()) {
+        GdkVisual *vis = gdk_screen_get_rgba_visual(gdk_screen_get_default());
+        /* Must be called before the widget is realised (show_all below). */
+        gtk_widget_set_visual(win, vis);
+        g_object_set_data(G_OBJECT(win), "qihang-rgba", GINT_TO_POINTER(1));
+    }
+    if (a->isFloat) g_object_set_data(G_OBJECT(win), "qihang-isfloat", GINT_TO_POINTER(1));
     gtk_window_set_decorated(GTK_WINDOW(win), FALSE);
-    gtk_window_set_default_size(GTK_WINDOW(win), 1180, 820);
+    gtk_window_set_default_size(GTK_WINDOW(win), a->isFloat ? 360 : 1180,
+                                a->isFloat ? 430 : 820);
     gtk_window_set_title(GTK_WINDOW(win), a->title);
-    gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
+    if (a->isFloat) {
+        gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
+        gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_NONE);
+        gtk_window_move(GTK_WINDOW(win), 880, 120);
+    } else {
+        gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
+    }
 
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
     GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -151,7 +201,13 @@ static void *create_window_impl(BrowserArgs *a) {
 
     GtkWidget *scrolled = gtk_scrolled_window_new(NULL, NULL);
     gtk_container_add(GTK_CONTAINER(scrolled), wv);
-    gtk_box_pack_start(GTK_BOX(box), bar, FALSE, FALSE, 0);
+    if (a->isFloat) {
+        // GTK still provides native drag on a custom titlebar even with
+        // decorated=FALSE; buttons inside it keep their own click handlers.
+        gtk_window_set_titlebar(GTK_WINDOW(win), bar);
+    } else {
+        gtk_box_pack_start(GTK_BOX(box), bar, FALSE, FALSE, 0);
+    }
     gtk_box_pack_start(GTK_BOX(box), scrolled, TRUE, TRUE, 0);
     gtk_container_add(GTK_CONTAINER(win), box);
 
@@ -174,6 +230,8 @@ static void *create_window_impl(BrowserArgs *a) {
     webkit_web_view_load_uri(WEBKIT_WEB_VIEW(wv), a->url);
     apply_theme(win, a->theme);
     gtk_widget_show_all(win);
+    qihang_apply_backdrop(win, a->backdrop);
+    if (a->isFloat) gtk_widget_hide(extBtn); // mini window has no external button
     return (void *)win;
 }
 
@@ -188,13 +246,16 @@ static gboolean create_idle(gpointer data) {
 void qihang_browser_new_async(char *title, char *url, char *base,
                               char *userDataDir, char *id,
                               char *externalLabel, char *minLabel,
-                              char *closeLabel, char *guard, char *theme) {
+                              char *closeLabel, char *guard, char *theme,
+                              int isFloat, int backdrop) {
     BrowserArgs *a = (BrowserArgs *)calloc(1, sizeof(BrowserArgs));
     a->title = strdup(title); a->url = strdup(url); a->base = strdup(base);
     a->userDataDir = strdup(userDataDir); a->id = strdup(id);
     a->externalLabel = strdup(externalLabel); a->minLabel = strdup(minLabel);
     a->closeLabel = strdup(closeLabel); a->guard = strdup(guard);
     a->theme = strdup(theme ? theme : "dark");
+    a->isFloat = isFloat;
+    a->backdrop = backdrop;
     g_idle_add(create_idle, a);
 }
 
@@ -271,5 +332,22 @@ void qihang_browser_apply_lang_async(void *win, char *title,
     a->close = strdup(closeLabel ? closeLabel : "Close");
     g_idle_add(lang_idle, a);
 }
+
+typedef struct { void *win; int kind; } BackdropAction;
+
+static gboolean backdrop_idle(gpointer data) {
+    BackdropAction *a = (BackdropAction *)data;
+    if (a->win) qihang_apply_backdrop(GTK_WIDGET(a->win), a->kind);
+    free(a);
+    return G_SOURCE_REMOVE;
+}
+
+void qihang_browser_set_backdrop_async(void *win, int kind) {
+    BackdropAction *a = (BackdropAction *)calloc(1, sizeof(BackdropAction));
+    a->win = win; a->kind = kind;
+    g_idle_add(backdrop_idle, a);
+}
+
+int qihang_browser_rgba_supported(void) { return qihang_rgba_supported(); }
 */
 import "C"

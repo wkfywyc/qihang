@@ -84,31 +84,52 @@ func helperName(name string) bool {
 	return false
 }
 
-// IsAIApp applies the built-in plus user rules to all available metadata.
-// Path fields are reduced to their file name first: matching the whole path
-// turned "deepseek-harness\\default-workspace\\Godot.exe.lnk" into an AI app.
-func IsAIApp(fields ...string) bool {
-	if len(fields) > 0 && helperName(fields[0]) {
-		return false
+// Field pairs a metadata value with the label reported by Explain. Both
+// IsAIApp and Explain go through the same normalisation, so "why did this
+// tile appear" can never disagree with the rule that actually matched.
+type Field struct {
+	Label string
+	Value string
+}
+
+// Explain returns the first keyword that matched and the label of the field
+// it matched in. Path fields are reduced to their file name first: matching
+// the whole path turned "deepseek-harness\\default-workspace\\Godot.exe.lnk"
+// into an AI app. Empty labels are fine for callers that only need a bool.
+func Explain(fields ...Field) (keyword, field string) {
+	if len(fields) > 0 && helperName(fields[0].Value) {
+		return "", ""
 	}
-	parts := make([]string, 0, len(fields))
+	parts := make([]Field, 0, len(fields))
 	for _, f := range fields {
-		v := strings.ToLower(strings.TrimSpace(f))
+		v := strings.ToLower(strings.TrimSpace(f.Value))
 		if v == "" {
 			continue
 		}
 		if i := strings.LastIndexAny(v, `/\`); i >= 0 {
 			v = v[i+1:]
 		}
-		parts = append(parts, v)
+		parts = append(parts, Field{Label: f.Label, Value: v})
 	}
-	hay := strings.Join(parts, " ")
 	for _, k := range KeywordList() {
-		if strings.Contains(hay, strings.ToLower(k)) {
-			return true
+		lk := strings.ToLower(k)
+		for _, f := range parts {
+			if strings.Contains(f.Value, lk) {
+				return k, f.Label
+			}
 		}
 	}
-	return false
+	return "", ""
+}
+
+// IsAIApp applies the built-in plus user rules to all available metadata.
+func IsAIApp(fields ...string) bool {
+	fs := make([]Field, 0, len(fields))
+	for _, f := range fields {
+		fs = append(fs, Field{Value: f})
+	}
+	k, _ := Explain(fs...)
+	return k != ""
 }
 
 // ID creates a stable, path-based identifier. Manual entries keep their ID
