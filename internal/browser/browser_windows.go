@@ -97,6 +97,12 @@ const (
 	dtEndEllipsis = 0x00008000
 
 	topBarLogicalPx = 32
+
+	// WebView2 client-area background modes for native windows.
+	chromiumBgDefault     = 0 // platform windows: leave WebView2's own opaque default
+	chromiumBgTransparent = 1 // float on a compositing OS: show DWM material through
+	chromiumBgDark        = 2 // float fallback: opaque dark base, CSS glass composites over it
+	chromiumBgLight       = 3 // float fallback: opaque light base
 )
 
 type rect struct{ Left, Top, Right, Bottom int32 }
@@ -471,7 +477,21 @@ func openFloatWindow(lang, theme string, backdrop Backdrop, url string, onClosed
 			return
 		}
 
-		c, err := newChromium(windows.Handle(view), url)
+		// A transparent WebView2 shows the DWM backdrop through the mini
+		// plate. When the OS cannot composite, give it an opaque theme base
+		// instead — otherwise a low-alpha plate composites over WebView2's
+		// default white and the window looks washed out / glassless.
+		bgMode := chromiumBgDark
+		if theme == "light" {
+			bgMode = chromiumBgLight
+		}
+		// Transparent only when a real DWM material is actually requested;
+		// a "solid" float preset means BackdropNone, and a transparent WebView2
+		// over a window with no brush would show undefined pixels.
+		if backdrop != BackdropNone && BackdropCapable() {
+			bgMode = chromiumBgTransparent
+		}
+		c, err := newChromium(windows.Handle(view), url, bgMode)
 		if err != nil {
 			pDestroyWindow.Call(view)
 			pDestroyWindow.Call(uintptr(main))
@@ -530,7 +550,12 @@ func openFloatWindow(lang, theme string, backdrop Backdrop, url string, onClosed
 }
 
 // newChromium is the ONLY place coupled to the WebView2 COM binding API.
-func newChromium(viewHwnd windows.Handle, url string) (*edge.Chromium, error) {
+// bgMode controls the WebView2 client-area background. Platform windows keep
+// the opaque default so console text, API keys and billing pages never sit on
+// a transparent surface. The float window is transparent when the OS can
+// composite (DWM material shows through) and otherwise gets an opaque theme
+// base so a low-alpha CSS plate composites over the right colour.
+func newChromium(viewHwnd windows.Handle, url string, bgMode int) (*edge.Chromium, error) {
 	c := edge.NewChromium()
 	if c == nil {
 		return nil, fmt.Errorf("edge.NewChromium returned nil")
@@ -538,6 +563,16 @@ func newChromium(viewHwnd windows.Handle, url string) (*edge.Chromium, error) {
 	c.DataPath = UserDataDir()
 	if !c.Embed(uintptr(viewHwnd)) {
 		return nil, fmt.Errorf("WebView2 controller could not embed in child HWND")
+	}
+	// WebView2 accepts only 0 or 255 alpha. A fallback base (alpha 255) gives
+	// the CSS glass something coherent to sit on when there is no composition.
+	switch bgMode {
+	case chromiumBgTransparent:
+		c.SetBackgroundColour(0, 0, 0, 0)
+	case chromiumBgDark:
+		c.SetBackgroundColour(0x0f, 0x11, 0x15, 255)
+	case chromiumBgLight:
+		c.SetBackgroundColour(0xf3, 0xf5, 0xf9, 255)
 	}
 	// NewWindowRequested is handled by go-webview2 (same-WebView navigation),
 	// reinforced by the injected guard: same-site stays here, cross-site is
@@ -598,7 +633,7 @@ func openPlatformWindow(p model.Platform, lang, theme string, backdrop Backdrop,
 			return
 		}
 
-		c, err := newChromium(windows.Handle(view), p.URL)
+		c, err := newChromium(windows.Handle(view), p.URL, chromiumBgDefault)
 		if err != nil {
 			pDestroyWindow.Call(view)
 			pDestroyWindow.Call(uintptr(main))

@@ -885,13 +885,14 @@ function appearanceVars(d) {
   const hair = (auto && dark) ? .10 : (sp.hair || 0);
   const hair2 = (auto && dark) ? .06 : (sp.hair2 || 0);
   const shadow = (auto && dark) ? clamp01((sp.shadow || 0) * 2.8) : (sp.shadow || 0);
-  // B3: when the OS declines to composite, withdraw the blur and raise the
-  // plate so the UI never becomes a semi-transparent sheet over nothing.
-  // A faint gradient stands in for the frosted grain (same look, different
-  // implementation). When compositing IS active the host window is
-  // transparent, so --glass-bg is the only plate between us and the desktop.
+  // The CSS-layer frosted look is self-contained: backdrop-filter blurs the
+  // gradients painted behind the tiles, and that works on EVERY WebView2
+  // build. Only true desktop see-through needs OS window composition, which
+  // is what `composited` now honestly reports (see appearanceState). Never
+  // kill the blur or force the plate opaque just because the OS build cannot
+  // composite — that made all nine presets look identical and unblurred.
   const composited = d.composited !== false;
-  const plate = clamp01(composited ? sp.alpha : Math.max(sp.alpha, .86));
+  const plate = clamp01(sp.alpha);
   const plateRGBA = (a) => `rgba(${tint[0]},${tint[1]},${tint[2]},${a})`;
   const cardRGBA = (a) => dark ? `rgba(255,255,255,${a})` : plateRGBA(a);
   const white = (a) => `rgba(255,255,255,${clamp01(a)})`;
@@ -906,8 +907,8 @@ function appearanceVars(d) {
     '--glass-hair2': white(hair2),
     '--glass-shadow-color': `rgba(0,0,0,${clamp01(shadow)})`,
     '--glass-shadow': `0 12px 40px rgba(0,0,0,${clamp01(shadow)})`,
-    '--glass-blur': composited ? `${sp.blur || 0}px` : '0px',
-    '--glass-sat': composited ? String(sp.sat || 1) : '1',
+    '--glass-blur': `${sp.blur || 0}px`,
+    '--glass-sat': String(sp.sat || 1),
     '--glass-grain': String(clamp01(sp.grain)),
     '--glass-grain-fallback': composited ? 'none' : (dark
       ? 'linear-gradient(135deg, rgba(255,255,255,.06), rgba(255,255,255,0) 42%, rgba(255,255,255,.03))'

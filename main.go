@@ -30,6 +30,14 @@ var defaultPlatforms []byte
 // its args through OnSecondInstanceLaunch instead (see app.go).
 var startupOpenID string
 
+// workbenchTranslucent records the decision startupBackdrop made before
+// wails.Run. Wails v2 cannot change the host window's transparency at
+// runtime, so this is the honest answer to "is the workbench actually
+// compositing the desktop?" — used by the main scope's AppearanceState.
+// OS capability alone is not enough: starting on "solid" leaves an opaque
+// window even on a capable build.
+var workbenchTranslucent bool
+
 // parseOpenFlag accepts both "--open <id>" and "--open=<id>". It never
 // executes anything: the value is only ever looked up in the platform list.
 func parseOpenFlag(args []string) string {
@@ -88,6 +96,7 @@ func main() {
 	app := NewApp()
 	platforms.SetDefaults(defaultPlatforms)
 	backdrop, translucent := startupBackdrop()
+	workbenchTranslucent = translucent
 	// Wails only exposes the host window behind the webview when the startup
 	// background alpha is 0; an opaque RGBA here would defeat Acrylic/Mica.
 	bgAlpha := uint8(255)

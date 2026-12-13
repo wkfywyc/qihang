@@ -611,7 +611,12 @@ html[data-composited="false"][data-frosted="true"] body::after {
 html[data-composited="true"][data-frosted="true"] .mini-body {
   background: var(--glass-bg, rgba(255,255,255,.62));
 }
+/* The CSS frosted look (backdrop-filter over the plate) works on every
+   WebView2 build, so it is NOT gated on OS composition. Only whether the
+   window itself shows the desktop depends on `composited`, which is now
+   reported honestly. The native mini WebView2 gets an opaque theme base when
+   there is no composition, so a translucent plate still has a correct
+   surface to composite over. */
 html[data-composited="false"][data-frosted="true"] .mini-body {
-  -webkit-backdrop-filter: none; backdrop-filter: none;
   background-image: var(--glass-grain-fallback, none);
 }

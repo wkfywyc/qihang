@@ -40,6 +40,15 @@ func (a *App) appearanceState(scope, effective string) model.AppearanceState {
 		}
 	}
 	spec, shown := model.ResolveMaterial(key, alpha)
+	// "composited" must mean "this window really shows the desktop through",
+	// not merely "the OS could do it". The Wails window's translucency is
+	// fixed at creation (see startupBackdrop); a solid start stays opaque even
+	// if a glass preset is picked later. The native float window composes at
+	// runtime, so its answer is capability AND a translucent material.
+	composited := workbenchTranslucent
+	if scope == "float" {
+		composited = browser.BackdropCapable() && spec.Frosted
+	}
 	return model.AppearanceState{
 		Materials: model.Materials(),
 		Selected:  spec.Key,
@@ -47,7 +56,7 @@ func (a *App) appearanceState(scope, effective string) model.AppearanceState {
 		Effective: model.EffectiveTheme(spec, eff),
 		Scope:      scope,
 		Follows:    follows,
-		Composited: browser.BackdropCapable(),
+		Composited: composited,
 	}
 }
 

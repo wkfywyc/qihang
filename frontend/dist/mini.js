@@ -26,8 +26,12 @@ function appearanceVars(a) {
   const hair = (auto && dark) ? .10 : (sp.hair || 0);
   const hair2 = (auto && dark) ? .06 : (sp.hair2 || 0);
   const shadow = (auto && dark) ? clamp01((sp.shadow || 0) * 2.8) : (sp.shadow || 0);
+  // Keep the CSS-layer frosted look on every WebView2 build; only true
+  // desktop see-through depends on OS composition (honestly reported by
+  // appearanceState). The opaque theme base set natively when not composited
+  // is what the plate composites over, so no .86 opacity floor is needed.
   const composited = a.composited !== false;
-  const plate = clamp01(composited ? sp.alpha : Math.max(sp.alpha, .86));
+  const plate = clamp01(sp.alpha);
   const plateRGBA = (x) => `rgba(${tint[0]},${tint[1]},${tint[2]},${x})`;
   const cardRGBA = (x) => dark ? `rgba(255,255,255,${x})` : plateRGBA(x);
   const white = (x) => `rgba(255,255,255,${clamp01(x)})`;
@@ -45,8 +49,8 @@ function appearanceVars(a) {
     '--glass-hair2': white(hair2),
     '--glass-shadow-color': `rgba(0,0,0,${clamp01(shadow)})`,
     '--glass-shadow': `0 12px 40px rgba(0,0,0,${clamp01(shadow)})`,
-    '--glass-blur': composited ? `${sp.blur || 0}px` : '0px',
-    '--glass-sat': composited ? String(sp.sat || 1) : '1',
+    '--glass-blur': `${sp.blur || 0}px`,
+    '--glass-sat': String(sp.sat || 1),
     '--glass-grain': String(clamp01(sp.grain)),
     '--glass-grain-fallback': composited ? 'none' : (a.effective === 'dark'
       ? 'linear-gradient(135deg, rgba(255,255,255,.06), rgba(255,255,255,0) 42%, rgba(255,255,255,.03))'
