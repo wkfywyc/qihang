@@ -35,25 +35,24 @@ const (
 	BackdropTabbed  Backdrop = 4
 )
 
-// BackdropForMaterial maps one of the nine presets to a native material.
-// "solid" and unknown keys explicitly opt OUT (BackdropNone), which also
-// removes any DWM material a previous preset may have left behind.
+// BackdropForMaterial maps a preset to a native material. Every frosted
+// preset uses Acrylic on purpose: it is the only DWM backdrop that samples
+// the LIVE content behind the window and re-samples as the window moves, so
+// the glass tracks whatever is underneath instead of showing a static wallpaper.
+// Mica / Mica Alt only sample the desktop wallpaper once and cannot follow a
+// window across other windows — they are deliberately not used here.
+// "solid" and unknown keys opt OUT (BackdropNone), which also clears any DWM
+// material a previous preset left behind. Legibility of dark presets is kept
+// by the frontend's near-opaque CSS plate, not by downgrading the backdrop.
 func BackdropForMaterial(key string, frosted bool) Backdrop {
 	if !frosted {
 		return BackdropNone
 	}
 	switch strings.ToLower(strings.TrimSpace(key)) {
-	case "mica":
-		return BackdropMica
-	case "linenwhite", "creammist", "icecrystal", "hairlineglass", "prismhaze":
-		// Light, glassy presets want the real translucent Acrylic sample.
-		return BackdropAcrylic
-	case "smokedblack", "midnightvelvet":
-		// Dark presets need Mica Alt: Acrylic's brightest variant would wash
-		// out the near-black plate and hurt white-on-black legibility.
-		return BackdropTabbed
-	default:
+	case "solid", "":
 		return BackdropNone
+	default:
+		return BackdropAcrylic
 	}
 }
 

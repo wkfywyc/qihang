@@ -15,7 +15,6 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 
 	"qihang/internal/browser"
-	"qihang/internal/model"
 	"qihang/internal/platforms"
 	"qihang/internal/store"
 )
@@ -72,18 +71,23 @@ func parseLaunchAction(args []string) string {
 // wails.Run: Wails v2 has no runtime BackdropType setter, so this is the only
 // chance to ask the OS for a transparent host window. Native platform/mini
 // windows are switchable at runtime (see app_backdrop.go / backdrop_*.go).
-// A missing/corrupt config or an unsupported OS falls back to solid.
+//
+// The host window is created Acrylic-backed whenever the OS can composite —
+// regardless of the preset chosen at startup. Reason: a user who starts on
+// "solid" and later switches to a glass preset must still get the real,
+// live-tracking backdrop, and that cannot be requested after creation. When
+// the saved preset is solid, the frontend paints an opaque CSS plate over the
+// Acrylic so the look stays fully solid; switching to glass just makes that
+// plate transparent and the tracking Acrylic shows through. An unsupported
+// OS still falls back to an opaque window + self-contained CSS frost.
 func startupBackdrop() (windows.BackdropType, bool) {
-	var cfg model.Config
-	if ok, err := store.ReadJSON(store.ConfigFile, &cfg); err != nil || ok {
+	// No config read here on purpose: even a first launch (no config.json yet,
+	// created later in app.startup) should be Acrylic-backed so switching to a
+	// glass preset works without a restart.
+	if !browser.BackdropCapable() {
 		return windows.None, false
 	}
-	spec, _ := model.ResolveMaterial(model.NormalizeMaterial(cfg.Material), cfg.GlassAlpha)
-	b := browser.BackdropForMaterial(spec.Key, spec.Frosted)
-	if !browser.IsTranslucent(b) || !browser.BackdropCapable() {
-		return windows.None, false
-	}
-	return windows.BackdropType(b), true
+	return windows.BackdropType(browser.BackdropAcrylic), true
 }
 
 func main() {
