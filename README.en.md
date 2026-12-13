@@ -17,7 +17,7 @@
 - **Local app discovery**: scans Desktop / Start Menu shortcuts (`.lnk` on Windows, `.desktop` on Linux) and registry / app-centre entries at startup, recognises AI apps, and merges duplicates from the same install into one tile. Drag in, hide, rename, long-press to reorder, right-click to swap the icon. Missed an app? Add a keyword in settings and rescan instantly — no rebuild.
 - **32 AI platforms**: developer consoles across Chinese, global and creative categories. The list lives in `platforms.json` and can be edited or extended with instant reload.
 - **Address-bar-free windows**: clicking a tile opens a frameless WebView window; same-site links reuse it, cross-site / OAuth popups go to the system browser. A permanent "↗ Open in system browser" button is the escape hatch.
-- **Themes + nine glass materials**: follow-system or manual light/dark, nine material presets and a 0.20–1.00 opacity slider with live preview. Real window-level transparency: glass presets use live Acrylic, which **samples the content behind the window and updates as it moves**, not static wallpaper-only Mica. Capability probing and graceful degradation included.
+- **Themes + nine glass materials**: follow-system or manual light/dark, nine material presets and a 0.20–1.00 opacity slider with live preview. On **Windows 11 22H2+**, glass presets use system Acrylic that **samples the content behind the window and updates as it moves**. When the OS cannot composite, it falls back to a self-contained CSS frosted look (see "Glass and system requirements" below).
 - **Everything in a drawer**: the bottom-right settings drawer holds language (Chinese / English, instant), appearance, discovery rules, platform badges, config import/export and diagnostics. Config writes are atomic and self-healing.
 - **Productivity touches**: `Ctrl+K` command palette, global hotkey (`Alt+Space` by default) to summon/hide, start-at-login, an always-on-top mini window, and a window tray.
 
@@ -124,6 +124,18 @@ Pushing a `v*` tag triggers cross-platform builds and attaches artifacts to the 
 | `build-linux` | ubuntu-latest | single `qihang` binary + AppImage + `.deb` |
 
 No pre-built binaries ship in the repo — they come from local builds or Actions.
+
+## Glass and system requirements
+
+Whether the glass can show and track live content behind the window is defined by the operating system's official APIs, not by an app bug:
+
+| Environment | Result |
+| --- | --- |
+| **Windows 11 22H2+ (build ≥ 22621)** | System **Acrylic** backdrop samples the content behind the window and updates as it moves. Per Windows policy it falls back to a solid colour when the window is inactive, Battery Saver is on, or "Transparency effects" is disabled. |
+| **Windows 10 / older** | No Acrylic API exists; it degrades to a **self-contained CSS frosted look** (gradient plate + `backdrop-filter` + grain). Visually close, but it blurs the app's own background — it does **not** sample the desktop and does **not** change as the window moves. |
+| **Linux** | No system material API; always CSS frost. Native windows can show the desktop where an rgba visual is available. |
+
+Detection is at runtime (`BackdropCapable()`: reads `CurrentBuild` on Windows, queries an rgba visual on Linux); the composition state appears in the drawer's About / diagnostics. If glass does not move with the window on Windows 10, that is the expected degradation, not a fault. No undocumented system APIs or screen-capture emulation are used, for stability and portability.
 
 ## Known limitations
 
