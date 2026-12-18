@@ -36,18 +36,38 @@ type NativeWindow interface {
 	// composition. It is a runtime operation on our native windows; the one
 	// Wails window is configured once at creation in main.go.
 	SetBackdrop(b Backdrop)
+	// Move relocates the native frame to (x, y) without changing its size.
+	// Used by the mini window; page drags (MoveFloatBy) and SetFloatPosition
+	// both end up here.
+	Move(x, y int)
 }
+
+// Default position of the mini workbench on first open, in screen pixels.
+// This is the last-resort fallback; the app layer normally asks
+// DefaultFloatPosition for the primary work area's bottom-right corner.
+const (
+	defaultFloatX = 880
+	defaultFloatY = 120
+)
+
+// Size of the fixed mini workbench window, in screen pixels.
+const (
+	FloatWidth  = 260
+	FloatHeight = 260
+)
 
 // Manager keeps one window per platform id: repeated clicks focus the existing
 // window instead of spawning duplicates.
 type Manager struct {
-	mu       sync.Mutex
-	windows  map[string]NativeWindow
-	infos    map[string]model.WindowInfo
+	mu            sync.Mutex
+	windows       map[string]NativeWindow
+	infos         map[string]model.WindowInfo
 	lang          string
 	theme         string
 	backdrop      Backdrop
 	floatBackdrop Backdrop
+	floatX        int
+	floatY        int
 	onChange      func()
 }
 
@@ -70,12 +90,14 @@ func (m *Manager) notify() {
 
 func NewManager(lang string) *Manager {
 	return &Manager{
-		windows: map[string]NativeWindow{},
-		infos:   map[string]model.WindowInfo{},
+		windows:       map[string]NativeWindow{},
+		infos:         map[string]model.WindowInfo{},
 		lang:          lang,
 		theme:         "dark",
 		backdrop:      BackdropNone,
 		floatBackdrop: BackdropNone,
+		floatX:        defaultFloatX,
+		floatY:        defaultFloatY,
 	}
 }
 
@@ -141,6 +163,49 @@ func (m *Manager) SetFloatBackdrop(b Backdrop) {
 	}
 }
 
+// SetFloatPosition remembers where the mini window should be placed and, if it
+// is already open, moves it there immediately. A page drag (MoveFloatBy) is
+// the other repositioning path; both move the window through Move.
+func (m *Manager) SetFloatPosition(x, y int) {
+	m.mu.Lock()
+	m.floatX, m.floatY = x, y
+	w := m.windows[FloatWindowID]
+	m.mu.Unlock()
+	if w != nil {
+		w.Move(x, y)
+	}
+}
+
+// MoveFloatBy shifts the remembered mini-window position by (dx, dy) and moves
+// an already-open mini window by the same amount. The result is clamped so the
+// mini window can never be dragged off the top-left edge of the coordinate
+// space (negative positions would be invisible on Windows).
+func (m *Manager) MoveFloatBy(dx, dy int) {
+	m.mu.Lock()
+	x, y := m.floatX+dx, m.floatY+dy
+	if x < 0 {
+		x = 0
+	}
+	if y < 0 {
+		y = 0
+	}
+	m.floatX, m.floatY = x, y
+	w := m.windows[FloatWindowID]
+	m.mu.Unlock()
+	if w != nil {
+		w.Move(x, y)
+	}
+}
+
+// FloatPosition returns the position the mini window currently remembers
+// (either the last SetFloatPosition or the last drag). It does not read the
+// OS position, so it stays valid while the mini window is closed.
+func (m *Manager) FloatPosition() (int, int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.floatX, m.floatY
+}
+
 // Open focuses an existing window or creates a new frameless one.
 func (m *Manager) Open(p model.Platform) error {
 	m.mu.Lock()
@@ -189,13 +254,14 @@ func (m *Manager) OpenFloat() error {
 		return nil
 	}
 	lang, theme, backdrop := m.lang, m.theme, m.floatBackdrop
+	x, y := m.floatX, m.floatY
 	m.mu.Unlock()
 
 	url, err := FrontendURL()
 	if err != nil {
 		return fmt.Errorf("mini window assets: %w", err)
 	}
-	w, err := openFloatWindow(lang, theme, backdrop, url, func() {
+	w, err := openFloatWindow(lang, theme, backdrop, url, x, y, func() {
 		m.mu.Lock()
 		delete(m.windows, FloatWindowID)
 		delete(m.infos, FloatWindowID)
@@ -285,9 +351,9 @@ func UserDataDir() string { return store.Path(store.WebViewDir) }
 
 // Policy results returned to the native layer by DecidePolicy.
 const (
-	PolicyUse          = 0 // let the WebView handle it
+	PolicyUse            = 0 // let the WebView handle it
 	PolicyIgnoreExternal = 1 // ignore the new-window request, send URL to system browser
-	PolicyIgnoreSame   = 2 // ignore the new-window request, load in current window
+	PolicyIgnoreSame     = 2 // ignore the new-window request, load in current window
 )
 
 // DecidePolicy is the F4 new-window rule, shared by both backends:

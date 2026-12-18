@@ -111,6 +111,11 @@
           <span data-i18n="settings.autoStart"></span>
         </label>
         <p class="note" data-i18n="settings.autoStartHint"></p>
+        <label class="check-row">
+          <input type="checkbox" id="popup-over-fullscreen">
+          <span data-i18n="settings.quietFullscreen"></span>
+        </label>
+        <p class="note" data-i18n="settings.quietFullscreenHint"></p>
         <div class="field-row">
           <label data-i18n="settings.hotkey"></label>
           <select id="hotkey-combo"></select>
@@ -154,6 +159,28 @@
           </div>
         </div>
         <p class="note" data-i18n="settings.floatHint"></p>
+      </section>
+
+      <section class="drawer-section">
+        <h4 data-i18n="settings.floatContent"></h4>
+        <label class="field-label" data-i18n="settings.floatTiles"></label>
+        <div class="field-row">
+          <select id="float-tile-1"></select>
+          <select id="float-tile-2"></select>
+          <select id="float-tile-3"></select>
+          <select id="float-tile-4"></select>
+        </div>
+        <p class="note" data-i18n="settings.floatTilesHint"></p>
+        <label class="field-label" data-i18n="settings.floatPos"></label>
+        <div class="field-row">
+          <label for="float-pos-x" data-i18n="settings.floatPosX"></label>
+          <input id="float-pos-x" type="number" min="0" step="1">
+        </div>
+        <div class="field-row">
+          <label for="float-pos-y" data-i18n="settings.floatPosY"></label>
+          <input id="float-pos-y" type="number" min="0" step="1">
+        </div>
+        <p class="note" data-i18n="settings.floatPosHint"></p>
       </section>
 
       <section class="drawer-section">

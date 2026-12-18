@@ -4,6 +4,7 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -102,6 +103,10 @@ func ReadJSON(name string, v any) (bool, error) {
 	if err != nil {
 		return true, fmt.Errorf("read %s: %w", name, err)
 	}
+	// Windows Notepad (and some editors) still save "UTF-8 with BOM". Go's
+	// JSON decoder rejects the BOM and the self-healing loader would silently
+	// replace a perfectly valid hand-edited config with defaults. Strip it.
+	b = bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF})
 	if err := json.Unmarshal(b, v); err != nil {
 		return true, fmt.Errorf("decode %s: %w", name, err)
 	}

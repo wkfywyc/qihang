@@ -19,15 +19,17 @@ extern void qihang_browser_new_async(char* title, char* url, char* base,
                                      char* userDataDir, char* id,
                                      char* externalLabel, char* minLabel,
                                      char* closeLabel, char* guard, char* theme,
-                                     int isFloat, int backdrop);
+                                     int isFloat, int backdrop, int x, int y);
 extern void qihang_browser_set_backdrop_async(void* win, int kind);
 extern int  qihang_browser_rgba_supported(void);
 extern void qihang_browser_focus_async(void* win);
+extern void qihang_browser_move_async(void* win, int x, int y);
 extern void qihang_browser_close_async(void* win);
 extern void qihang_browser_apply_theme_async(void* win, char* theme);
 extern void qihang_browser_apply_lang_async(void* win, char* title,
                                             char* externalLabel, char* minLabel,
                                             char* closeLabel);
+extern int  qihang_browser_work_area(int* x, int* y, int* w, int* h);
 */
 import "C"
 
@@ -60,6 +62,17 @@ type nativeWindow struct {
 	name string
 }
 
+// browserWorkArea reports the primary monitor's work area in screen pixels
+// (position plus size), falling back to the whole screen when no monitor
+// object is available. ok is false when GTK has no display at all.
+func browserWorkArea() (x, y, w, h int, ok bool) {
+	var cx, cy, cw, ch C.int
+	if C.qihang_browser_work_area(&cx, &cy, &cw, &ch) == 0 {
+		return 0, 0, 0, 0, false
+	}
+	return int(cx), int(cy), int(cw), int(ch), true
+}
+
 func (w *nativeWindow) Focus() {
 	if w.ptr != nil {
 		C.qihang_browser_focus_async(w.ptr)
@@ -68,6 +81,15 @@ func (w *nativeWindow) Focus() {
 func (w *nativeWindow) Close() {
 	if w.ptr != nil {
 		C.qihang_browser_close_async(w.ptr)
+	}
+}
+
+// Move relocates the window to (x, y) on the GTK main loop. The mini window
+// has no native titlebar; page drag and the position setting both move it
+// through here.
+func (w *nativeWindow) Move(x, y int) {
+	if w.ptr != nil {
+		C.qihang_browser_move_async(w.ptr, C.int(x), C.int(y))
 	}
 }
 
@@ -186,7 +208,9 @@ func openPlatformWindow(p model.Platform, lang, theme string, backdrop Backdrop,
 
 	// GTK is not thread-safe: creation is scheduled onto the existing GTK main
 	// loop (started by the Wails workbench window) via g_idle_add.
-	C.qihang_browser_new_async(cTitle, cURL, cBase, cData, cID, cExt, cMin, cClose, cGuard, cTheme, 0, C.int(backdrop))
+	// Platform windows keep their original placement; create_window_impl
+	// centres them (GTK_WIN_POS_CENTER), so 120, 90 is only passed for parity.
+	C.qihang_browser_new_async(cTitle, cURL, cBase, cData, cID, cExt, cMin, cClose, cGuard, cTheme, 0, C.int(backdrop), 120, 90)
 
 	select {
 	case win := <-ch:
@@ -206,10 +230,10 @@ func openPlatformWindow(p model.Platform, lang, theme string, backdrop Backdrop,
 }
 
 // openFloatWindow creates the always-on-top mini workbench on Linux. It shares
-// the GTK/WebKitGTK construction path with platform windows (isFloat=1), so
-// keep-above, the draggable custom titlebar and the small default size are the
-// only differences.
-func openFloatWindow(lang, theme string, backdrop Backdrop, url string, onClosed func()) (NativeWindow, error) {
+// the GTK/WebKitGTK construction path with platform windows (isFloat=1), but
+// has no header bar and no native titlebar: the page provides the buttons, the
+// window is not resizable, and it starts at (x, y) with a 260x260 default size.
+func openFloatWindow(lang, theme string, backdrop Backdrop, url string, x, y int, onClosed func()) (NativeWindow, error) {
 	if theme != "light" {
 		theme = "dark"
 	}
@@ -252,7 +276,7 @@ func openFloatWindow(lang, theme string, backdrop Backdrop, url string, onClosed
 		C.free(unsafe.Pointer(cTheme))
 	}()
 
-	C.qihang_browser_new_async(cTitle, cURL, cBase, cData, cID, cExt, cMin, cClose, cGuard, cTheme, 1, C.int(backdrop))
+	C.qihang_browser_new_async(cTitle, cURL, cBase, cData, cID, cExt, cMin, cClose, cGuard, cTheme, 1, C.int(backdrop), C.int(x), C.int(y))
 
 	select {
 	case win := <-ch:

@@ -10,9 +10,15 @@ package main
 
 import (
 	"fmt"
+	"strings"
 
 	"qihang/internal/browser"
 	"qihang/internal/i18n"
+	"qihang/internal/model"
+)
+
+const (
+	maxFloatTiles = 4
 )
 
 // floatState is the JSON snapshot behind GET /api/state. It is deliberately
@@ -26,14 +32,17 @@ func (a *App) floatState() any {
 		"lang":       lang,
 		"apps":       a.appsSnapshot(),
 		"platforms":  a.platformsSnapshot(),
+		"tiles":      a.floatTiles(),
 		"appearance": a.appearanceState("float", a.currentEffective()),
 	}
 }
 
 // floatAction maps a fixed verb + a local id onto existing app methods. The
 // loopback server already rejects any verb outside this list, so a hand-crafted
-// request can never name an arbitrary method or pass a URL.
-func (a *App) floatAction(action, id string) error {
+// request can never name an arbitrary method or pass a URL. dx/dy carry the
+// drag delta for the two mini-window drag verbs and are ignored by every other
+// verb.
+func (a *App) floatAction(action, id string, dx, dy int) error {
 	switch action {
 	case "launch":
 		return a.Launch(id)
@@ -48,6 +57,28 @@ func (a *App) floatAction(action, id string) error {
 	case "close":
 		if a.browsers != nil {
 			a.browsers.CloseFloat()
+		}
+	case "moveFloat":
+		// Live drag: move the open mini window and remember the new spot.
+		if a.browsers == nil {
+			return nil
+		}
+		a.browsers.MoveFloatBy(dx, dy)
+	case "moveFloatEnd":
+		// Drag finished: persist the position the window actually reached.
+		if a.browsers == nil {
+			return nil
+		}
+		x, y := a.browsers.FloatPosition()
+		a.mu.Lock()
+		prev := a.cfg.FloatPos
+		a.cfg.FloatPos = &model.FloatPosition{X: x, Y: y}
+		a.mu.Unlock()
+		if err := a.saveCfg(); err != nil {
+			a.mu.Lock()
+			a.cfg.FloatPos = prev
+			a.mu.Unlock()
+			return err
 		}
 	default:
 		return fmt.Errorf("unknown action")
@@ -111,4 +142,168 @@ func (a *App) SetFloatAutoShow(enabled bool) error {
 		a.emitStatus(i18n.T(a.lang, "status.floatAutoShowOff"))
 	}
 	return nil
+}
+
+// ---------------------------------------------------- custom tiles & position
+
+// normalizeFloatTiles trims each id, drops blanks, removes duplicates while
+// keeping the first occurrence, and caps the list at maxFloatTiles entries.
+// Ids that no longer resolve to an app or platform are kept here (they are
+// dropped by floatTiles) so a temporarily missing tile does not lose the
+// user's slot.
+func normalizeFloatTiles(ids []string) []string {
+	out := make([]string, 0, maxFloatTiles)
+	seen := make(map[string]struct{}, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+		if len(out) == maxFloatTiles {
+			break
+		}
+	}
+	return out
+}
+
+// GetFloatTiles returns the stored custom tile ids (a copy, never the live
+// slice). An empty list means the mini window picks the first four tiles.
+func (a *App) GetFloatTiles() []string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return append([]string{}, a.cfg.FloatTiles...)
+}
+
+// SetFloatTiles persists the normalised selection. A failed write leaves the
+// in-memory configuration untouched.
+func (a *App) SetFloatTiles(ids []string) error {
+	normalized := normalizeFloatTiles(ids)
+	a.mu.Lock()
+	prev := append([]string(nil), a.cfg.FloatTiles...)
+	a.cfg.FloatTiles = normalized
+	a.mu.Unlock()
+	if err := a.saveCfg(); err != nil {
+		a.mu.Lock()
+		a.cfg.FloatTiles = prev
+		a.mu.Unlock()
+		return err
+	}
+	a.emitStatus(i18n.T(a.lang, "settings.saved"))
+	return nil
+}
+
+// floatPosition is the effective top-left corner of the mini window. With no
+// stored position it is the primary work area's bottom-right corner (24px
+// margin), computed fresh so a resolution change is reflected.
+func (a *App) floatPosition() model.FloatPosition {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if a.cfg != nil && a.cfg.FloatPos != nil {
+		return *a.cfg.FloatPos
+	}
+	x, y := browser.DefaultFloatPosition(browser.FloatWidth, browser.FloatHeight)
+	return model.FloatPosition{X: x, Y: y}
+}
+
+func (a *App) GetFloatPosition() model.FloatPosition {
+	return a.floatPosition()
+}
+
+// SetFloatPosition persists the mini-window position and moves an already-open
+// window immediately. Negative coordinates are clamped to zero.
+func (a *App) SetFloatPosition(x, y int) error {
+	if x < 0 {
+		x = 0
+	}
+	if y < 0 {
+		y = 0
+	}
+	a.mu.Lock()
+	prev := a.cfg.FloatPos
+	a.cfg.FloatPos = &model.FloatPosition{X: x, Y: y}
+	a.mu.Unlock()
+	if err := a.saveCfg(); err != nil {
+		a.mu.Lock()
+		a.cfg.FloatPos = prev
+		a.mu.Unlock()
+		return err
+	}
+	if a.browsers != nil {
+		a.browsers.SetFloatPosition(x, y)
+	}
+	return nil
+}
+
+// floatTiles builds the four launcher buttons the mini window renders.
+// Selected ids that still resolve come first in the user's order; the rest is
+// filled from local apps, then platforms, following their current order.
+// Unknown selections are dropped. When fewer than four tiles exist in total,
+// every real tile is returned and no placeholder is invented.
+func (a *App) floatTiles() []model.FloatTile {
+	apps := a.appsSnapshot()
+	platforms := a.platformsSnapshot()
+	a.mu.RLock()
+	selected := append([]string(nil), a.cfg.FloatTiles...)
+	a.mu.RUnlock()
+
+	appTile := func(app model.AppInfo) model.FloatTile {
+		return model.FloatTile{ID: app.ID, Name: app.Name, IconData: app.IconData, Act: "launch"}
+	}
+	platformTile := func(p model.Platform) model.FloatTile {
+		return model.FloatTile{ID: p.ID, Name: p.Name, IconData: p.IconData, Color: p.Color, Act: "openPlatform"}
+	}
+	// resolve maps an id to its tile using the snapshot order (apps win ties).
+	resolve := func(id string) (model.FloatTile, bool) {
+		for i := range apps {
+			if apps[i].ID == id {
+				return appTile(apps[i]), true
+			}
+		}
+		for i := range platforms {
+			if platforms[i].ID == id {
+				return platformTile(platforms[i]), true
+			}
+		}
+		return model.FloatTile{}, false
+	}
+
+	tiles := make([]model.FloatTile, 0, maxFloatTiles)
+	used := make(map[string]struct{}, maxFloatTiles+len(selected))
+	add := func(t model.FloatTile) {
+		if len(tiles) >= maxFloatTiles {
+			return
+		}
+		if _, dup := used[t.ID]; dup {
+			return
+		}
+		used[t.ID] = struct{}{}
+		tiles = append(tiles, t)
+	}
+
+	for _, id := range normalizeFloatTiles(selected) {
+		if len(tiles) >= maxFloatTiles {
+			break
+		}
+		if t, ok := resolve(id); ok {
+			add(t)
+		}
+	}
+	for i := range apps {
+		if len(tiles) >= maxFloatTiles {
+			break
+		}
+		add(appTile(apps[i]))
+	}
+	for i := range platforms {
+		if len(tiles) >= maxFloatTiles {
+			break
+		}
+		add(platformTile(platforms[i]))
+	}
+	return tiles
 }

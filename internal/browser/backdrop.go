@@ -58,4 +58,6 @@ func BackdropForMaterial(key string, frosted bool) Backdrop {
 
 // IsTranslucent says whether a backdrop needs the window to be transparent at
 // creation. Wails' BackdropType only applies when WindowIsTranslucent is true.
-func IsTranslucent(b Backdrop) bool { return b == BackdropMica || b == BackdropAcrylic || b == BackdropTabbed }
+func IsTranslucent(b Backdrop) bool {
+	return b == BackdropMica || b == BackdropAcrylic || b == BackdropTabbed
+}

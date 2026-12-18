@@ -234,7 +234,7 @@ body.drag-mode #statusbar { border-top-color: var(--accent); }
 .field-row label { font-size: 12px; min-width: 74px; }
 .field-row input { flex: 1; min-width: 130px; }
 .field-label { display: block; margin-bottom: 8px; font-weight: 600; }
-select, input[type="text"] {
+select, input[type="text"], input[type="number"] {
   background: var(--card); color: var(--text);
   border: 1px solid var(--border); border-radius: 6px;
   padding: 6px 10px; font-size: 13px; min-width: 150px;
@@ -371,7 +371,7 @@ html[data-theme="light"] .disclaimer { color: #967316; }
 html[data-theme="light"] ::-webkit-scrollbar-thumb { background: #c3cad8; }
 
 /* ------------------------------------------------------------ glass materials
-   Nine presets are defined once in internal/model/material.go. The frontend
+   Every preset is defined once in internal/model/material.go. The frontend
    only reads the resolved numbers and writes them as --glass-* variables, so
    adding a preset never requires touching this file. The [data-theme]
    qualifier raises specificity above the two opaque palettes above.
@@ -536,58 +536,63 @@ html[data-frosted="false"] .alpha-row { opacity: .45; }
   -webkit-backdrop-filter: blur(var(--glass-blur, 0px)) saturate(var(--glass-sat, 1));
   backdrop-filter: blur(var(--glass-blur, 0px)) saturate(var(--glass-sat, 1));
 }
-.mini-body[data-frosted="false"] {
-  -webkit-backdrop-filter: none; backdrop-filter: none;
-}
 .mini-root {
-  display: flex; flex-direction: column; height: 100%;
-  padding: 10px 12px 12px; box-sizing: border-box;
+  position: relative;
+  height: 100%;
+  box-sizing: border-box;
+  padding: 26px 12px 12px;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
 }
-.mini-head {
-  display: flex; align-items: center; justify-content: space-between;
-  font-size: 12px; color: var(--glass-muted, #5b6472);
-}
-.mini-head strong { font-weight: 600; color: var(--glass-text, #1c2028); }
-.mini-icon {
-  border: 0; background: transparent; cursor: pointer;
-  color: var(--glass-muted, #5b6472); font-size: 14px;
-}
-.mini-search-row { margin: 9px 0 8px; }
-.mini-search-row input {
-  width: 100%; box-sizing: border-box;
-  padding: 6px 9px; border-radius: 7px; font-size: 12px; outline: none;
-  color: var(--glass-text, #1c2028);
-  background: var(--glass-card, rgba(255,255,255,.58));
-  border: 1px solid var(--glass-hair, rgba(255,255,255,.75));
-}
+/* Any surface can start a drag (mini.js promotes a press to a drag only past a
+   small threshold); buttons keep cursor:pointer until the drag starts. The
+   drag class changes no geometry. */
+body.mini-dragging .mini-root,
+body.mini-dragging .mini-tile,
+body.mini-dragging .mini-close { cursor: grabbing; }
+/* Fixed 260x260 float: 2x2 tiles, each cell about 113x106. The 26px top band
+   is reserved for the close button so it never covers a tile's click area. */
 .mini-grid {
-  flex: 1; overflow: auto;
-  display: grid; grid-template-columns: repeat(3, 1fr);
-  gap: 7px; align-content: start;
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  grid-template-rows: repeat(2, 1fr);
+  gap: 10px;
 }
 .mini-tile {
-  display: flex; flex-direction: column; align-items: center; gap: 5px;
-  padding: 9px 3px; cursor: pointer; border-radius: 9px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 8px; min-width: 0;
+  padding: 8px 6px; cursor: pointer; border-radius: 14px;
   color: var(--glass-text, #1c2028);
   background: var(--glass-card, rgba(255,255,255,.58));
   box-shadow: inset 0 0 0 1px var(--glass-hair, rgba(255,255,255,.75));
-  border: 0; font-size: 10.5px;
+  border: 0; font-size: 12px;
 }
 .mini-tile:hover { background: var(--glass-card-hover, rgba(255,255,255,.7)); }
 .mini-tile:active .mini-tile-icon { animation: qihang-wiggle .46s ease; }
 .mini-tile-icon {
-  width: 26px; height: 26px; border-radius: 7px;
+  width: 40px; height: 40px; border-radius: 10px; flex: none;
   display: grid; place-items: center; overflow: hidden;
-  color: #fff; font-size: 11px; font-weight: 600;
+  color: #fff; font-size: 17px; font-weight: 600;
 }
 .mini-tile-icon img { width: 100%; height: 100%; object-fit: contain; }
 .mini-tile-name {
   width: 100%; text-align: center; overflow: hidden;
   text-overflow: ellipsis; white-space: nowrap;
 }
-.mini-empty { grid-column: 1 / -1; font-size: 11px; color: var(--glass-muted, #5b6472); }
-.mini-foot { display: flex; gap: 7px; margin-top: 10px; }
-.mini-foot .tool { flex: 1; font-size: 11px; padding: 6px 4px; }
+.mini-close {
+  position: absolute; top: 4px; right: 4px; z-index: 1;
+  width: 22px; height: 22px; padding: 0; border: 0; border-radius: 50%;
+  display: grid; place-items: center; cursor: pointer;
+  background: transparent; color: var(--glass-muted, #5b6472);
+  font-size: 15px; line-height: 1;
+}
+.mini-close:hover {
+  background: var(--glass-card-hover, rgba(255,255,255,.7));
+  color: var(--glass-text, #1c2028);
+}
 
 /* ------------------------------------- B3 OS-level composition / degradation
    When the window layer really composites, the host window is transparent and
@@ -595,11 +600,12 @@ html[data-frosted="false"] .alpha-row { opacity: .45; }
    not, the frontend withdraws backdrop-filter, raises the plate (see
    appearanceVars) and lays a faint gradient where the frosted grain would be.
 
-   GUARDRAIL (independent of light/dark and of the chosen preset): only the
-   plate and the self-drawn 32px bar may be translucent. Platform-window
-   WebViews stay opaque in the C/Win32 layer, and the mini window's tiles,
-   inputs and text areas keep >= .82 solidity, so console text, API keys and
-   billing pages never sit on a transparent surface. */
+   GUARDRAIL (independent of light/dark and of the chosen preset): console
+   text, API keys and billing pages must never sit on a transparent surface.
+   That is enforced where it matters — platform windows keep an opaque
+   WebView2 in the C/Win32 layer. The mini window carries only tile names and
+   icons, so it follows the same translucent --glass-* variables as the
+   workbench instead of a hard opacity floor. */
 html[data-composited="true"][data-frosted="true"] body {
   background: transparent;
 }
@@ -609,7 +615,10 @@ html[data-composited="false"][data-frosted="true"] body::after {
   background-image: var(--glass-grain-fallback, none);
 }
 html[data-composited="true"][data-frosted="true"] .mini-body {
-  background: var(--glass-bg, rgba(255,255,255,.62));
+  /* <html> already paints --glass-bg as the single plate. Painting it again on
+     <body> doubled the alpha (plus the body's gradient layers), which made the
+     mini window look opaque over bright desktops even when DWM composited. */
+  background: transparent;
 }
 /* The CSS frosted look (backdrop-filter over the plate) works on every
    WebView2 build, so it is NOT gated on OS composition. Only whether the

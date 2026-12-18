@@ -5,11 +5,11 @@
 package platforms
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/url"
 	"os"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -43,6 +43,8 @@ func Ensure() error {
 }
 
 func parse(b []byte) ([]model.Platform, error) {
+	// Hand-edited platforms.json may carry a UTF-8 BOM (Windows Notepad).
+	b = bytes.TrimPrefix(b, []byte{0xEF, 0xBB, 0xBF})
 	var f model.PlatformFile
 	if err := json.Unmarshal(b, &f); err != nil {
 		return nil, fmt.Errorf("decode platforms.json: %w", err)
@@ -241,14 +243,9 @@ func NormalizeURL(s string) (string, error) {
 
 // ValidateFile is a helper for CONTRIBUTING PR checks: it validates a raw file.
 func ValidateFile(b []byte) error {
-	ps, err := parse(b)
+	_, err := parse(b)
 	if err != nil {
 		return err
 	}
-	ids := make([]string, 0, len(ps))
-	for _, p := range ps {
-		ids = append(ids, p.ID)
-	}
-	sort.Strings(ids)
 	return nil
 }

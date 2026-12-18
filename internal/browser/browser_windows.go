@@ -59,6 +59,7 @@ var (
 	pSetBkMode        = gdi32.NewProc("SetBkMode")
 	pInvalidateRect   = user32.NewProc("InvalidateRect")
 	pSetWindowText    = user32.NewProc("SetWindowTextW")
+	pSetWindowPos     = user32.NewProc("SetWindowPos")
 	pGetModuleHandle  = kernel32.NewProc("GetModuleHandleW")
 	pCoInitializeEx   = ole32.NewProc("CoInitializeEx")
 	pCoUninitialize   = ole32.NewProc("CoUninitialize")
@@ -67,6 +68,7 @@ var (
 const (
 	wmPaint      = 0x000F
 	wmSize       = 0x0005
+	wmEraseBkgnd = 0x0014
 	wmLButtonUp  = 0x0202
 	wmNcHitTest  = 0x0084
 	wmClose      = 0x0010
@@ -78,7 +80,11 @@ const (
 	swShow     = 5
 	swMinimize = 6
 
-	wsExTopmost    = 0x00000008
+	swpNoSize     = 0x0001
+	swpNoZOrder   = 0x0004
+	swpNoActivate = 0x0010
+
+	wsExTopmost = 0x00000008
 
 	wsPopup        = 0x80000000
 	wsThickFrame   = 0x00040000
@@ -97,6 +103,13 @@ const (
 	dtEndEllipsis = 0x00008000
 
 	topBarLogicalPx = 32
+
+	// Class of the child HWND that hosts the WebView2 controller. The stock
+	// "STATIC" class carries an opaque background brush: with a transparent
+	// WebView2 on top it painted a solid plate over the OS backdrop, so the
+	// mini window looked completely opaque even with acrylic applied to its
+	// parent. Our own class deliberately has NO brush (see ensureWindowClass).
+	viewHostClassName = "QihangViewHost"
 
 	// WebView2 client-area background modes for native windows.
 	chromiumBgDefault     = 0 // platform windows: leave WebView2's own opaque default
@@ -204,6 +217,17 @@ func (w *nativeWindow) ApplyLang(lang string) {
 	pInvalidateRect.Call(uintptr(w.state.hwnd), 0, 1)
 }
 
+// Move relocates the frame window to (x, y) in screen pixels, keeping its
+// current size and z-order. It is how the mini window moves: page drags
+// (MoveFloatBy) and SetFloatPosition both end up here.
+func (w *nativeWindow) Move(x, y int) {
+	if w.state == nil {
+		return
+	}
+	pSetWindowPos.Call(uintptr(w.state.hwnd), 0, uintptr(x), uintptr(y), 0, 0,
+		swpNoSize|swpNoZOrder|swpNoActivate)
+}
+
 var (
 	stateMu   sync.Mutex
 	states    = map[windows.Handle]*winState{}
@@ -242,6 +266,12 @@ func wndProc(hwnd windows.Handle, message uint32, wParam, lParam uintptr) uintpt
 	switch message {
 	case wmNcHitTest:
 		if s != nil {
+			// The mini window has no native titlebar and is not resizable;
+			// dragging is handled by the page (moveFloat -> Move). Report the
+			// client area so Windows never starts a system caption drag.
+			if s.isFloat {
+				return htClient
+			}
 			pt := point{int32(int16(lParam & 0xFFFF)), int32(int16((lParam >> 16) & 0xFFFF))}
 			pScreenToClient.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&pt)))
 			var r rect
@@ -257,8 +287,15 @@ func wndProc(hwnd windows.Handle, message uint32, wParam, lParam uintptr) uintpt
 				return htCaption
 			}
 		}
+	case wmEraseBkgnd:
+		// Never erase. Neither the frame window nor the WebView2 host child
+		// has a class background brush, and an erase would paint an opaque
+		// plate over the OS backdrop the mini window is supposed to show.
+		return 1
 	case wmPaint:
-		if s != nil {
+		// The mini window draws nothing natively: let DefWindowProc validate
+		// the paint, the WebView child covers the whole client area.
+		if s != nil && !s.isFloat {
 			var ps paintStruct
 			hdc, _, _ := pBeginPaint.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&ps)))
 			if hdc != 0 {
@@ -268,24 +305,31 @@ func wndProc(hwnd windows.Handle, message uint32, wParam, lParam uintptr) uintpt
 			return 0
 		}
 	case wmSize:
-		if s != nil && s.viewHwnd != 0 {
-			var r rect
-			pGetClientRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&r)))
-			bar := topBarHeight(hwnd)
-			w := r.Right - r.Left
-			h := r.Bottom - r.Top - int32(bar)
-			if w < 0 {
-				w = 0
+		if s != nil && s.chromium != nil {
+			if s.viewHwnd != 0 {
+				var r rect
+				pGetClientRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&r)))
+				bar := topBarHeight(hwnd)
+				if s.isFloat {
+					bar = 0 // no self-drawn title bar: WebView fills the client area
+				}
+				w := r.Right - r.Left
+				h := r.Bottom - r.Top - int32(bar)
+				if w < 0 {
+					w = 0
+				}
+				if h < 0 {
+					h = 0
+				}
+				pMoveWindow.Call(uintptr(s.viewHwnd), 0, uintptr(bar),
+					uintptr(w), uintptr(h), 1)
 			}
-			if h < 0 {
-				h = 0
-			}
-			pMoveWindow.Call(uintptr(s.viewHwnd), 0, uintptr(bar),
-				uintptr(w), uintptr(h), 1)
 			s.chromium.Resize()
 		}
 	case wmLButtonUp:
-		if s != nil {
+		// The mini window has no native title-bar buttons; its close button
+		// lives in the page and goes through /api/action.
+		if s != nil && !s.isFloat {
 			var r rect
 			pGetClientRect.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&r)))
 			bar := topBarHeight(hwnd)
@@ -296,9 +340,12 @@ func wndProc(hwnd windows.Handle, message uint32, wParam, lParam uintptr) uintpt
 				minR, closeR, extR := buttonRects(w, bar, dpiScale(hwnd))
 				switch {
 				case x >= closeR.Left && x <= closeR.Right:
-					pPostMessage.Call(uintptr(hwnd), wmClose, 0, 0)
+					// WM_LBUTTONUP may arrive from the viewHwnd WebView host
+					// child window, but the real frame is always s.hwnd, so
+					// close/minimize are always sent to s.hwnd.
+					pPostMessage.Call(uintptr(s.hwnd), wmClose, 0, 0)
 				case x >= minR.Left && x <= minR.Right:
-					pShowWindow.Call(uintptr(hwnd), swMinimize)
+					pShowWindow.Call(uintptr(s.hwnd), swMinimize)
 				case !s.isFloat && x >= extR.Left && x <= extR.Right:
 					go func() { _ = launch.OpenExternal(s.baseURL) }()
 				}
@@ -318,10 +365,14 @@ func wndProc(hwnd windows.Handle, message uint32, wParam, lParam uintptr) uintpt
 		stateMu.Lock()
 		delete(states, hwnd)
 		stateMu.Unlock()
-		if s != nil && s.onClosed != nil {
-			s.onClosed()
+		// Only the frame itself ends the window; a destroyed child (e.g. the
+		// WebView host) must not fire onClosed / quit the message loop.
+		if s != nil && s.hwnd == hwnd {
+			if s.onClosed != nil {
+				s.onClosed()
+			}
+			pPostQuitMessage.Call(0)
 		}
-		pPostQuitMessage.Call(0)
 		return 0
 	}
 	r, _, _ := pDefWindowProc.Call(uintptr(hwnd), uintptr(message), wParam, lParam)
@@ -416,17 +467,38 @@ func ensureWindowClass() error {
 		r, _, e := pRegisterClassEx.Call(uintptr(unsafe.Pointer(&wc)))
 		if r == 0 {
 			classErr = fmt.Errorf("RegisterClassExW: %v", e)
+			return
+		}
+		// The WebView2 host child. HbrBackground stays 0 and wndProc refuses
+		// WM_ERASEBKGND, so nothing is painted behind the webview: a
+		// transparent WebView2 then shows the parent window's OS backdrop
+		// instead of a solid plate. Platform windows keep an opaque WebView2
+		// (chromiumBgDefault), so this changes nothing for them.
+		hostName, _ := windows.UTF16PtrFromString(viewHostClassName)
+		hc := wndClassEx{
+			CbSize:        uint32(unsafe.Sizeof(wndClassEx{})),
+			Style:         csHRedraw | csVRedraw,
+			LpfnWndProc:   windows.NewCallback(wndProc),
+			HInstance:     windows.Handle(hinst),
+			HCursor:       windows.Handle(cursor),
+			LpszClassName: hostName,
+		}
+		if r, _, e := pRegisterClassEx.Call(uintptr(unsafe.Pointer(&hc))); r == 0 {
+			classErr = fmt.Errorf("RegisterClassExW(view host): %v", e)
 		}
 	})
 	return classErr
 }
 
-// openFloatWindow creates the always-on-top mini workbench. It deliberately
-// mirrors openPlatformWindow (same STA thread, same self-drawn title bar, same
-// WebView2 embedding path) so the two window types cannot drift apart; the
-// only differences are WS_EX_TOPMOST, a small default size and isFloat=true.
-// Dragging still comes from the htCaption hit-test on the 32px bar.
-func openFloatWindow(lang, theme string, backdrop Backdrop, url string, onClosed func()) (NativeWindow, error) {
+// openFloatWindow creates the always-on-top mini workbench. It mirrors
+// openPlatformWindow (same STA thread, same WebView2 embedding path) but has
+// NO self-drawn title bar, no native titlebar and is not resizable; dragging
+// is handled by the page (moveFloat -> Move). The page also provides the four
+// launch buttons and a close button. isFloat=true makes WM_NCHITTEST answer
+// htClient, WM_SIZE give the WebView the full client area and WM_PAINT skip
+// the title bar. Its 260x260 frame starts at (x, y) in screen pixels; later
+// repositioning goes through NativeWindow.Move.
+func openFloatWindow(lang, theme string, backdrop Backdrop, url string, x, y int, onClosed func()) (NativeWindow, error) {
 	if err := ensureWindowClass(); err != nil {
 		return nil, err
 	}
@@ -454,29 +526,18 @@ func openFloatWindow(lang, theme string, backdrop Backdrop, url string, onClosed
 		className, _ := windows.UTF16PtrFromString("QihangBrowserWindow")
 		titlePtr, _ := windows.UTF16PtrFromString(title)
 		// WS_EX_TOPMOST keeps the mini window above the workbench and consoles.
+		// No WS_THICKFRAME: the frame must not be resizable by the user.
 		hwnd, _, e := pCreateWindowEx.Call(
 			wsExTopmost, uintptr(unsafe.Pointer(className)), uintptr(unsafe.Pointer(titlePtr)),
-			wsPopup|wsThickFrame|wsVisible|wsClipChildren,
-			880, 120, 360, 430, 0, 0, hinst, 0)
+			wsPopup|wsVisible|wsClipChildren,
+			uintptr(x), uintptr(y), 260, 260, 0, 0, hinst, 0)
 		if hwnd == 0 {
 			errCh <- fmt.Errorf("CreateWindowExW(float): %v", e)
 			return
 		}
 		main := windows.Handle(hwnd)
 
-		childName, _ := windows.UTF16PtrFromString("STATIC")
-		bar := topBarHeight(main)
-		view, _, e := pCreateWindowEx.Call(
-			0, uintptr(unsafe.Pointer(childName)), 0,
-			wsChild|wsVisible|wsClipChildren,
-			0, uintptr(bar), 340, uintptr(430-bar),
-			uintptr(main), 0, hinst, 0)
-		if view == 0 {
-			pDestroyWindow.Call(uintptr(main))
-			errCh <- fmt.Errorf("CreateWindowExW(float child): %v", e)
-			return
-		}
-
+		childName, _ := windows.UTF16PtrFromString(viewHostClassName)
 		// A transparent WebView2 shows the DWM backdrop through the mini
 		// plate. When the OS cannot composite, give it an opaque theme base
 		// instead — otherwise a low-alpha plate composites over WebView2's
@@ -490,6 +551,16 @@ func openFloatWindow(lang, theme string, backdrop Backdrop, url string, onClosed
 		// over a window with no brush would show undefined pixels.
 		if backdrop != BackdropNone && BackdropCapable() {
 			bgMode = chromiumBgTransparent
+		}
+		view, _, e := pCreateWindowEx.Call(
+			0, uintptr(unsafe.Pointer(childName)), 0,
+			wsChild|wsVisible|wsClipChildren,
+			0, 0, 260, 260,
+			uintptr(main), 0, hinst, 0)
+		if view == 0 {
+			pDestroyWindow.Call(uintptr(main))
+			errCh <- fmt.Errorf("CreateWindowExW(float child): %v", e)
+			return
 		}
 		c, err := newChromium(windows.Handle(view), url, bgMode)
 		if err != nil {
@@ -507,6 +578,13 @@ func openFloatWindow(lang, theme string, backdrop Backdrop, url string, onClosed
 		states[main] = st
 		stateMu.Unlock()
 		pShowWindow.Call(uintptr(main), swShow)
+		// The window is created WS_VISIBLE, so its first WM_SIZE/WM_PAINT can
+		// be dispatched inside newChromium's Embed() message loop - before
+		// states[main] exists. Those messages are dropped (s == nil), which
+		// left the frame unlaid-out (the child not sized to the client area).
+		// Re-post both now that the state is registered and on screen.
+		pPostMessage.Call(uintptr(main), wmSize, 0, 0)
+		pInvalidateRect.Call(uintptr(main), 0, 0)
 
 		select {
 		case <-cancel:
@@ -620,7 +698,7 @@ func openPlatformWindow(p model.Platform, lang, theme string, backdrop Backdrop,
 		}
 		main := windows.Handle(hwnd)
 
-		childName, _ := windows.UTF16PtrFromString("STATIC")
+		childName, _ := windows.UTF16PtrFromString(viewHostClassName)
 		bar := topBarHeight(main)
 		view, _, e := pCreateWindowEx.Call(
 			0, uintptr(unsafe.Pointer(childName)), 0,
@@ -649,6 +727,10 @@ func openPlatformWindow(p model.Platform, lang, theme string, backdrop Backdrop,
 		states[main] = s
 		stateMu.Unlock()
 		pShowWindow.Call(uintptr(main), swShow)
+		// Same race as the float window: the first WM_SIZE/WM_PAINT fires
+		// during Embed(), while states[main] is still empty. Re-issue both.
+		pPostMessage.Call(uintptr(main), wmSize, 0, 0)
+		pInvalidateRect.Call(uintptr(main), 0, 0)
 
 		// If the caller already timed out, do not leave an unowned window behind.
 		select {

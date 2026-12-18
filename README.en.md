@@ -17,9 +17,10 @@
 - **Local app discovery**: scans Desktop / Start Menu shortcuts (`.lnk` on Windows, `.desktop` on Linux) and registry / app-centre entries at startup, recognises AI apps, and merges duplicates from the same install into one tile. Drag in, hide, rename, long-press to reorder, right-click to swap the icon. Missed an app? Add a keyword in settings and rescan instantly — no rebuild.
 - **32 AI platforms**: developer consoles across Chinese, global and creative categories. The list lives in `platforms.json` and can be edited or extended with instant reload.
 - **Address-bar-free windows**: clicking a tile opens a frameless WebView window; same-site links reuse it, cross-site / OAuth popups go to the system browser. A permanent "↗ Open in system browser" button is the escape hatch.
-- **Themes + nine glass materials**: follow-system or manual light/dark, nine material presets and a 0.20–1.00 opacity slider with live preview. On **Windows 11 22H2+**, glass presets use system Acrylic that **samples the content behind the window and updates as it moves**. When the OS cannot composite, it falls back to a self-contained CSS frosted look (see "Glass and system requirements" below).
+- **Themes + ten glass materials**: follow-system or manual light/dark, ten material presets and a 0.20–1.00 opacity slider with live preview. On **Windows 11 22H2+**, glass presets use system Acrylic that **samples the content behind the window and updates as it moves**; **Windows 10 1809+** gets the same desktop see-through through the compatible system blur path. When the OS cannot composite, it falls back to a self-contained CSS frosted look (see "Glass and system requirements" below). The mini window defaults to **Liquid Glass** and its look can be configured independently of the workbench.
 - **Everything in a drawer**: the bottom-right settings drawer holds language (Chinese / English, instant), appearance, discovery rules, platform badges, config import/export and diagnostics. Config writes are atomic and self-healing.
 - **Productivity touches**: `Ctrl+K` command palette, global hotkey (`Alt+Space` by default) to summon/hide, start-at-login, an always-on-top mini window, and a window tray.
+- **Quiet in fullscreen**: with a fullscreen app (game / video) in the foreground, the mini window stays hidden by default — startup won't auto-show it, and an open popup closes when you switch from non-fullscreen into fullscreen (it does not pop back afterwards). When the launch was triggered by the login item, the workbench also hides after ~600 ms; a manual launch still shows it. Turn this off in the drawer's Start section.
 
 ![Platforms](docs/screenshots/02-platforms.png)
 ![Settings drawer](docs/screenshots/03-settings.png)
@@ -93,7 +94,7 @@ So: **the main UI is Wails v2; other windows reuse Wails' own WebView backends**
 ## Usage
 
 - **Status bar**: `[n apps · n platforms] [☾/☀] [⌕] [Windows n] [⚙]`. ☾/☀ toggles the theme; ⌕ / `Ctrl+K` opens a command palette searching both columns; "Windows n" manages open windows.
-- **⚙ Drawer**: opens without switching tabs; `Esc` or `Ctrl+,` also opens it. Holds language, nine materials and opacity, match explanations, platform badges, discovery rules, start-at-login, global hotkey, startup mini window, config import/export and diagnostics.
+- **⚙ Drawer**: opens without switching tabs; `Esc` or `Ctrl+,` also opens it. Holds language, ten materials and opacity, match explanations, platform badges, discovery rules, start-at-login, global hotkey, fullscreen quieting, startup mini window, config import/export and diagnostics.
 - **Tiles**: long-press (~420ms) to reorder; right-click for a custom icon (official favicon / local image / reset to brand-colour initial); hide scanned apps or delete manual ones.
 - **CLI**: `--open <id>` cold-starts straight into a platform; `--toggle` / `--show` / `--hide` are forwarded to the running instance via the single-instance lock, for desktop environments to bind a global shortcut (the Linux equivalent of the hotkey).
 
@@ -123,7 +124,7 @@ Pushing a `v*` tag triggers cross-platform builds and attaches artifacts to the 
 | `build-windows` | windows-latest | `qihang.exe` + Inno Setup installer |
 | `build-linux` | ubuntu-latest | single `qihang` binary + AppImage + `.deb` |
 
-No pre-built binaries ship in the repo — they come from local builds or Actions.
+The repository root ships a committed pre-built `qihang.exe` (kept by an explicit `!/qihang.exe` exception in `.gitignore`); outputs under `/build/bin/` and `/build/dist/` are not committed and come from local builds or Actions.
 
 ## Glass and system requirements
 
@@ -132,16 +133,17 @@ Whether the glass can show and track live content behind the window is defined b
 | Environment | Result |
 | --- | --- |
 | **Windows 11 22H2+ (build ≥ 22621)** | System **Acrylic** backdrop samples the content behind the window and updates as it moves. Per Windows policy it falls back to a solid colour when the window is inactive, Battery Saver is on, or "Transparency effects" is disabled. |
-| **Windows 10 / older** | No Acrylic API exists; it degrades to a **self-contained CSS frosted look** (gradient plate + `backdrop-filter` + grain). Visually close, but it blurs the app's own background — it does **not** sample the desktop and does **not** change as the window moves. |
+| **Windows 10 1809+ (build ≥ 17763)** | System blur via `SetWindowCompositionAttribute` (the workbench uses Wails' `ACCENT_ENABLE_BLURBEHIND`, native mini windows use `ACCENT_ENABLE_ACRYLICBLURBEHIND`): the desktop shows through and is blurred. Older builds fall back to the self-contained CSS frost. |
 | **Linux** | No system material API; always CSS frost. Native windows can show the desktop where an rgba visual is available. |
 
-Detection is at runtime (`BackdropCapable()`: reads `CurrentBuild` on Windows, queries an rgba visual on Linux); the composition state appears in the drawer's About / diagnostics. If glass does not move with the window on Windows 10, that is the expected degradation, not a fault. No undocumented system APIs or screen-capture emulation are used, for stability and portability.
+Detection is at runtime (`BackdropCapable()`: reads `CurrentBuild` and probes the system APIs on Windows, queries an rgba visual on Linux); the composition state appears in the drawer's About / diagnostics. Windows 11 prefers the documented DWM API; Windows 10 1809+ uses the `SetWindowCompositionAttribute` compatibility path. No screen-capture emulation is used.
 
 ## Known limitations
 
 - Built-in windows do not share cookies with the system browser, so each console needs one login inside the app (the session then persists).
 - Platform icons depend on runtime favicon fetching and may fail or change when a site redesigns; use "Choose a local image…" for a stable result.
 - The Windows native-window coupling to `go-webview2` is confined to `newChromium()` in `internal/browser/browser_windows.go`; Linux pins the `webkit2gtk-4.0` pkg-config name.
+- Fullscreen quieting relies on system state detection: Windows uses `SHQueryUserNotificationState` — states 3/4/6 always count as fullscreen or do-not-disturb, while state 2 counts only when the foreground window fills its display, has no caption and belongs to another process; on failure the same foreground check is used. Linux does not detect fullscreen yet. Real-device behaviour on Windows 10 still needs confirmation.
 - Some newer interactions are covered by static / front-end checks only; real Linux hardware and OS-level glass composition still need local confirmation — see [TODO.md](TODO.md).
 
 ## Non-goals

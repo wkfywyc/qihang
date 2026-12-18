@@ -364,6 +364,7 @@ function applyI18n() {
   $('#theme-select').value = state.themePref;
   renderMaterialOptions();
   if (state.floatAppearance) renderFloatOptions();
+  renderFloatTileOptions(); // translated group/auto labels survive a language switch
   updateCounts(); // overwrites the {n} template left by data-i18n on #btn-windows
 }
 
@@ -645,6 +646,7 @@ function openDrawer() {
   refreshMatches();
   refreshBadges();
   refreshHotkey();
+  refreshFloatPosition();
 }
 
 function closeDrawer() {
@@ -890,7 +892,7 @@ function appearanceVars(d) {
   // build. Only true desktop see-through needs OS window composition, which
   // is what `composited` now honestly reports (see appearanceState). Never
   // kill the blur or force the plate opaque just because the OS build cannot
-  // composite — that made all nine presets look identical and unblurred.
+   // composite — that made all presets look identical and unblurred.
   const composited = d.composited !== false;
   const plate = clamp01(sp.alpha);
   const plateRGBA = (a) => `rgba(${tint[0]},${tint[1]},${tint[2]},${a})`;
@@ -968,6 +970,90 @@ function previewFloatAlpha(a) {
 }
 function commitFloatAppearance(key, alpha) {
   call('SetFloatAppearance', key, alpha, effectiveFor(state.themePref));
+}
+
+/* ------------------------------------------- float content & position UI
+   The mini window has no title bar and cannot be dragged any more, so the
+   four launch buttons and its top-left corner are picked here instead. */
+const FLOAT_TILE_SLOTS = 4;
+
+function floatTileSelects() {
+  const out = [];
+  for (let i = 1; i <= FLOAT_TILE_SLOTS; i++) {
+    const sel = $('#float-tile-' + i);
+    if (sel) out.push(sel);
+  }
+  return out;
+}
+
+/* Rebuild all four pickers from state.apps + state.platforms. `keep` is an
+   optional array of tile ids (one per slot); when omitted the current DOM
+   selection is preserved, same as renderBadgeForm. */
+function renderFloatTileOptions(keep) {
+  const selects = floatTileSelects();
+  if (!selects.length) return;
+  selects.forEach((sel, idx) => {
+    const current = keep ? (keep[idx] || '') : (sel.value || '');
+    sel.innerHTML = '';
+    const auto = document.createElement('option');
+    auto.value = '';
+    auto.textContent = t('settings.floatTilesAuto');
+    sel.appendChild(auto);
+    const addGroup = (labelKey, items) => {
+      if (!items || !items.length) return;
+      const group = document.createElement('optgroup');
+      group.label = t(labelKey);
+      items.forEach((item) => {
+        const o = document.createElement('option');
+        o.value = item.id;
+        o.textContent = item.name || item.id;
+        group.appendChild(o);
+      });
+      sel.appendChild(group);
+    };
+    addGroup('tab.apps', state.apps || []);
+    addGroup('tab.platforms', state.platforms || []);
+    if (current && Array.from(sel.options).some((o) => o.value === current)) sel.value = current;
+    else sel.value = '';
+  });
+}
+
+async function refreshFloatTiles() {
+  const ids = await call('GetFloatTiles');
+  if (Array.isArray(ids)) renderFloatTileOptions(ids);
+  else renderFloatTileOptions(); // Go refused: keep whatever is on screen
+}
+
+function fillFloatPosition(pos) {
+  if (!pos) return;
+  const coord = (v) => {
+    const n = Math.trunc(Number(v));
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  };
+  const x = $('#float-pos-x'), y = $('#float-pos-y');
+  if (x) x.value = String(coord(pos.x));
+  if (y) y.value = String(coord(pos.y));
+}
+
+async function refreshFloatPosition() {
+  fillFloatPosition(await call('GetFloatPosition'));
+}
+
+function commitFloatTiles() {
+  const ids = floatTileSelects().map((s) => s.value).filter((v) => v !== '');
+  call('SetFloatTiles', ids).then(() => refreshFloatTiles());
+}
+
+function floatCoordOf(el) {
+  const n = Math.trunc(Number(el.value));
+  return Number.isFinite(n) && n > 0 ? n : 0; // non-numeric or negative -> 0
+}
+
+function commitFloatPosition() {
+  const x = $('#float-pos-x'), y = $('#float-pos-y');
+  if (!x || !y) return;
+  call('SetFloatPosition', floatCoordOf(x), floatCoordOf(y))
+    .then(() => refreshFloatPosition()); // Go is authoritative: read it back
 }
 
 /* --------------------------------------------------------- main scope UI */
@@ -1123,6 +1209,12 @@ function bindUI() {
       call('GetAutoStart').then((v) => { if (v !== undefined) e.target.checked = v; });
     });
   });
+  $('#popup-over-fullscreen').addEventListener('change', (e) => {
+    // The checkbox means "keep quiet"; Go stores the opposite (pop up over full-screen).
+    call('SetPopupOverFullscreen', !e.target.checked).then(() => {
+      call('GetPopupOverFullscreen').then((v) => { if (v !== undefined) e.target.checked = !v; });
+    });
+  });
   $('#float-material-select').addEventListener('change', (e) => {
     const key = e.target.value;
     if (key === FOLLOW_VALUE) {
@@ -1146,6 +1238,9 @@ function bindUI() {
     commitFloatAppearance(
       state.floatAppearance ? state.floatAppearance.selected : 'solid', a);
   });
+  floatTileSelects().forEach((sel) => sel.addEventListener('change', commitFloatTiles));
+  $('#float-pos-x').addEventListener('change', commitFloatPosition);
+  $('#float-pos-y').addEventListener('change', commitFloatPosition);
 
   $('#btn-close-all-windows').addEventListener('click', () => call('CloseAllWindows'));
   $('#btn-add-keyword').addEventListener('click', addKeyword);
@@ -1158,6 +1253,10 @@ function bindUI() {
   $('#btn-export-config').addEventListener('click', () => call('ExportConfig'));
   $('#btn-import-config').addEventListener('click', () => call('ImportConfig').then(() => {
     refreshMatches(); refreshBadges(); refreshHotkey();
+    refreshFloatTiles(); refreshFloatPosition();
+    call('GetPopupOverFullscreen').then((v) => {
+      if (v !== undefined) $('#popup-over-fullscreen').checked = !v;
+    });
   }));
   $('#badge-platform').addEventListener('change', syncBadgeState);
   $('#btn-save-badge').addEventListener('click', saveBadge);
@@ -1245,10 +1344,12 @@ function bindEvents() {
   rt.EventsOn('apps:list', (apps) => {
     state.apps = apps || []; renderApps(); updateCounts();
     if (state.drawerOpen) refreshMatches();
+    renderFloatTileOptions();
   });
   rt.EventsOn('platforms:list', (list) => {
     state.platforms = list || []; renderPlatforms(); updateCounts();
     if (state.drawerOpen) renderBadgeForm();
+    renderFloatTileOptions();
   });
   rt.EventsOn('icons:ready', (map) => {
     Object.assign(state.icons, map || {});
@@ -1351,6 +1452,9 @@ function waitForRuntime() {
   const auto = await call('GetAutoStart');
   $('#auto-start').checked = !!auto;
   $('#float-auto-show').checked = !!(await call('GetFloatAutoShow'));
+  $('#popup-over-fullscreen').checked = !(await call('GetPopupOverFullscreen'));
+  await refreshFloatTiles();
+  await refreshFloatPosition();
   await refreshHotkey();
   await refreshComposition();
   renderAll();

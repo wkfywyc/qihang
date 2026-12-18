@@ -20,6 +20,7 @@ typedef struct {
     char *externalLabel, *minLabel, *closeLabel, *guard, *theme;
     int isFloat;
     int backdrop;
+    int x, y;
 } BrowserArgs;
 
 static void free_args(BrowserArgs *a) {
@@ -30,9 +31,9 @@ static void free_args(BrowserArgs *a) {
     free(a);
 }
 
-/* GTK 3.16 deprecated gtk_widget_override_* but still ships them through
-   3.24; using them here avoids CssProvider lifetime bookkeeping for a bar
-   that is rebuilt on every appearance switch anyway. */
+// GTK 3.16 deprecated gtk_widget_override_* but still ships them through
+// 3.24; using them here avoids CssProvider lifetime bookkeeping for a bar
+// that is rebuilt on every appearance switch anyway.
 static void set_child_fg(GtkWidget *w, gpointer data) {
     gtk_widget_override_color(w, GTK_STATE_FLAG_NORMAL, (const GdkRGBA *)data);
 }
@@ -52,9 +53,9 @@ static void apply_theme(GtkWidget *win, const char *theme) {
     gtk_container_foreach(GTK_CONTAINER(bar), set_child_fg, &fg);
 }
 
-/* B3: true only when the display really provides a 32-bit rgba visual and a
-   compositor. Without it GTK falls back to an opaque visual and
-   app-paintable would produce a black window. */
+// B3: true only when the display really provides a 32-bit rgba visual and a
+// compositor. Without it GTK falls back to an opaque visual and
+// app-paintable would produce a black window.
 static int qihang_rgba_supported(void) {
     GdkScreen *screen = gdk_screen_get_default();
     return screen && gdk_screen_get_rgba_visual(screen) != NULL;
@@ -69,12 +70,12 @@ static void qihang_set_webview_bg(GtkWidget *win, int transparent) {
     webkit_web_view_set_background_color(WEBKIT_WEB_VIEW(wv), &c);
 }
 
-/* Runtime switch: gtk_widget_set_visual must happen BEFORE realise, so the
-   rgba visual is chosen in create_window_impl from the initial backdrop.
-   Here we can only toggle app-paintable and the WebView background. The
-   platform-window WebView stays OPAQUE on purpose (console text / API keys /
-   billing must never sit on a transparent surface); only the self-drawn
-   32px bar and the mini window's own plate see the desktop. */
+// Runtime switch: gtk_widget_set_visual must happen BEFORE realise, so the
+// rgba visual is chosen in create_window_impl from the initial backdrop.
+// Here we can only toggle app-paintable and the WebView background. The
+// platform-window WebView stays OPAQUE on purpose (console text / API keys /
+// billing must never sit on a transparent surface); only the self-drawn
+// 32px bar and the mini window's own plate see the desktop.
 static void qihang_apply_backdrop(GtkWidget *win, int kind) {
     if (!win || !g_object_get_data(G_OBJECT(win), "qihang-rgba")) return;
     int on = (kind == 2 || kind == 3 || kind == 4);
@@ -142,41 +143,51 @@ static void *create_window_impl(BrowserArgs *a) {
     int wantBackdrop = (a->backdrop == 2 || a->backdrop == 3 || a->backdrop == 4);
     if (wantBackdrop && qihang_rgba_supported()) {
         GdkVisual *vis = gdk_screen_get_rgba_visual(gdk_screen_get_default());
-        /* Must be called before the widget is realised (show_all below). */
+        // Must be called before the widget is realised (show_all below).
         gtk_widget_set_visual(win, vis);
         g_object_set_data(G_OBJECT(win), "qihang-rgba", GINT_TO_POINTER(1));
     }
     if (a->isFloat) g_object_set_data(G_OBJECT(win), "qihang-isfloat", GINT_TO_POINTER(1));
     gtk_window_set_decorated(GTK_WINDOW(win), FALSE);
-    gtk_window_set_default_size(GTK_WINDOW(win), a->isFloat ? 360 : 1180,
-                                a->isFloat ? 430 : 820);
+    gtk_window_set_default_size(GTK_WINDOW(win), a->isFloat ? 260 : 1180,
+                                a->isFloat ? 260 : 820);
     gtk_window_set_title(GTK_WINDOW(win), a->title);
     if (a->isFloat) {
+        // Mini window: fixed-size 260x260 at the remembered position. It has
+        // no header bar and no gtk_window_set_titlebar(), so GTK gets no native
+        // titlebar; dragging is handled by the page and Go moves the window.
+        gtk_window_set_resizable(GTK_WINDOW(win), FALSE);
         gtk_window_set_keep_above(GTK_WINDOW(win), TRUE);
         gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_NONE);
-        gtk_window_move(GTK_WINDOW(win), 880, 120);
+        gtk_window_move(GTK_WINDOW(win), a->x, a->y);
     } else {
         gtk_window_set_position(GTK_WINDOW(win), GTK_WIN_POS_CENTER);
     }
 
     GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-    gtk_widget_set_size_request(bar, -1, 32);
-    gtk_widget_set_name(bar, "qihang-titlebar");
+    // The header bar exists only for platform windows. The mini window gets
+    // its launch buttons and close button from the page, so it has none of
+    // these widgets and apply_theme / lang_idle see NULL for them.
+    GtkWidget *bar = NULL, *label = NULL, *extBtn = NULL, *minBtn = NULL, *closeBtn = NULL;
+    if (!a->isFloat) {
+        bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_widget_set_size_request(bar, -1, 32);
+        gtk_widget_set_name(bar, "qihang-titlebar");
 
-    GtkWidget *label = gtk_label_new(a->title);
-    gtk_label_set_xalign(GTK_LABEL(label), 0.0);
-    gtk_widget_set_margin_start(label, 12);
-    gtk_box_pack_start(GTK_BOX(bar), label, TRUE, TRUE, 0);
+        label = gtk_label_new(a->title);
+        gtk_label_set_xalign(GTK_LABEL(label), 0.0);
+        gtk_widget_set_margin_start(label, 12);
+        gtk_box_pack_start(GTK_BOX(bar), label, TRUE, TRUE, 0);
 
-    GtkWidget *extBtn = gtk_button_new_with_label(a->externalLabel);
-    GtkWidget *minBtn = gtk_button_new_with_label(a->minLabel);
-    GtkWidget *closeBtn = gtk_button_new_with_label(a->closeLabel);
-    gtk_widget_set_size_request(minBtn, 90, -1);
-    gtk_widget_set_size_request(closeBtn, 80, -1);
-    gtk_box_pack_start(GTK_BOX(bar), extBtn, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(bar), minBtn, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(bar), closeBtn, FALSE, FALSE, 0);
+        extBtn = gtk_button_new_with_label(a->externalLabel);
+        minBtn = gtk_button_new_with_label(a->minLabel);
+        closeBtn = gtk_button_new_with_label(a->closeLabel);
+        gtk_widget_set_size_request(minBtn, 90, -1);
+        gtk_widget_set_size_request(closeBtn, 80, -1);
+        gtk_box_pack_start(GTK_BOX(bar), extBtn, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(bar), minBtn, FALSE, FALSE, 0);
+        gtk_box_pack_start(GTK_BOX(bar), closeBtn, FALSE, FALSE, 0);
+    }
 
     // Dedicated, persistent cookie jar shared by all platform windows.
     WebKitWebsiteDataManager *mgr = webkit_website_data_manager_new(
@@ -201,13 +212,11 @@ static void *create_window_impl(BrowserArgs *a) {
 
     GtkWidget *scrolled = gtk_scrolled_window_new(NULL, NULL);
     gtk_container_add(GTK_CONTAINER(scrolled), wv);
-    if (a->isFloat) {
-        // GTK still provides native drag on a custom titlebar even with
-        // decorated=FALSE; buttons inside it keep their own click handlers.
-        gtk_window_set_titlebar(GTK_WINDOW(win), bar);
-    } else {
+    if (!a->isFloat) {
         gtk_box_pack_start(GTK_BOX(box), bar, FALSE, FALSE, 0);
     }
+    // The WebView (inside scrolled) takes the whole remaining space; for the
+    // mini window that is the entire window.
     gtk_box_pack_start(GTK_BOX(box), scrolled, TRUE, TRUE, 0);
     gtk_container_add(GTK_CONTAINER(win), box);
 
@@ -220,9 +229,11 @@ static void *create_window_impl(BrowserArgs *a) {
     g_object_set_data(G_OBJECT(win), "qihang-min", minBtn);
     g_object_set_data(G_OBJECT(win), "qihang-close-btn", closeBtn);
 
-    g_signal_connect(extBtn, "clicked", G_CALLBACK(on_external_clicked), win);
-    g_signal_connect(minBtn, "clicked", G_CALLBACK(on_min_clicked), win);
-    g_signal_connect(closeBtn, "clicked", G_CALLBACK(on_close_clicked), win);
+    if (!a->isFloat) {
+        g_signal_connect(extBtn, "clicked", G_CALLBACK(on_external_clicked), win);
+        g_signal_connect(minBtn, "clicked", G_CALLBACK(on_min_clicked), win);
+        g_signal_connect(closeBtn, "clicked", G_CALLBACK(on_close_clicked), win);
+    }
     g_signal_connect(win, "destroy", G_CALLBACK(on_destroy), NULL);
     g_signal_connect(wv, "decide-policy", G_CALLBACK(on_decide_policy), win);
     g_signal_connect(wv, "create", G_CALLBACK(on_create), win);
@@ -231,7 +242,6 @@ static void *create_window_impl(BrowserArgs *a) {
     apply_theme(win, a->theme);
     gtk_widget_show_all(win);
     qihang_apply_backdrop(win, a->backdrop);
-    if (a->isFloat) gtk_widget_hide(extBtn); // mini window has no external button
     return (void *)win;
 }
 
@@ -247,7 +257,7 @@ void qihang_browser_new_async(char *title, char *url, char *base,
                               char *userDataDir, char *id,
                               char *externalLabel, char *minLabel,
                               char *closeLabel, char *guard, char *theme,
-                              int isFloat, int backdrop) {
+                              int isFloat, int backdrop, int x, int y) {
     BrowserArgs *a = (BrowserArgs *)calloc(1, sizeof(BrowserArgs));
     a->title = strdup(title); a->url = strdup(url); a->base = strdup(base);
     a->userDataDir = strdup(userDataDir); a->id = strdup(id);
@@ -256,6 +266,8 @@ void qihang_browser_new_async(char *title, char *url, char *base,
     a->theme = strdup(theme ? theme : "dark");
     a->isFloat = isFloat;
     a->backdrop = backdrop;
+    a->x = x;
+    a->y = y;
     g_idle_add(create_idle, a);
 }
 
@@ -281,6 +293,21 @@ void qihang_browser_close_async(void *win) {
     WinAction *wa = (WinAction *)calloc(1, sizeof(WinAction));
     wa->win = win; wa->action = 1;
     g_idle_add(win_action_idle, wa);
+}
+
+typedef struct { void *win; int x; int y; } MoveAction;
+
+static gboolean move_idle(gpointer data) {
+    MoveAction *a = (MoveAction *)data;
+    if (a->win) gtk_window_move(GTK_WINDOW(a->win), a->x, a->y);
+    free(a);
+    return G_SOURCE_REMOVE;
+}
+
+void qihang_browser_move_async(void *win, int x, int y) {
+    MoveAction *a = (MoveAction *)calloc(1, sizeof(MoveAction));
+    a->win = win; a->x = x; a->y = y;
+    g_idle_add(move_idle, a);
 }
 
 typedef struct { void *win; char *theme; } ThemeAction;
@@ -349,5 +376,32 @@ void qihang_browser_set_backdrop_async(void *win, int kind) {
 }
 
 int qihang_browser_rgba_supported(void) { return qihang_rgba_supported(); }
+
+// Primary monitor work area for DefaultFloatPosition (the mini window's
+// default bottom-right placement). Returns 1 on success and fills x/y/w/h in
+// screen pixels. Falls back to the whole screen when the display exposes no
+// primary monitor; returns 0 when there is no GDK display at all.
+int qihang_browser_work_area(int *x, int *y, int *w, int *h) {
+    if (!x || !y || !w || !h) return 0;
+    GdkDisplay *d = gdk_display_get_default();
+    if (d) {
+        GdkMonitor *mon = gdk_display_get_primary_monitor(d);
+        if (!mon) mon = gdk_display_get_monitor(d, 0);
+        if (mon) {
+            GdkRectangle r;
+            gdk_monitor_get_workarea(mon, &r);
+            if (r.width > 0 && r.height > 0) {
+                *x = r.x; *y = r.y; *w = r.width; *h = r.height;
+                return 1;
+            }
+        }
+    }
+    int sw = gdk_screen_width(), sh = gdk_screen_height();
+    if (sw > 0 && sh > 0) {
+        *x = 0; *y = 0; *w = sw; *h = sh;
+        return 1;
+    }
+    return 0;
+}
 */
 import "C"

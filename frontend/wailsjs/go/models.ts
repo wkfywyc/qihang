@@ -256,6 +256,20 @@ export namespace model {
 	        this.lastScanAt = source["lastScanAt"];
 	    }
 	}
+	export class FloatPosition {
+	    x: number;
+	    y: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new FloatPosition(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.x = source["x"];
+	        this.y = source["y"];
+	    }
+	}
 	export class MatchInfo {
 	    id: string;
 	    name: string;

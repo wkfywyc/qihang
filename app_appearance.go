@@ -9,36 +9,63 @@ package main
 //
 // Appearance has two scopes: "main" (the Wails workbench) and "float" (the
 // self-start floating window, see TODO.md B2). They are stored separately in
-// config.json; an empty floatMaterial means "follow the main window". A change
-// in one scope never repaints the other.
+// config.json. The float starts with its own "liquidGlass" look; the
+// "__follow__" sentinel (autostart.FollowValue) is the opt-in way to mirror
+// the main window. A change in one scope never repaints the other.
 
 import (
+	"strings"
+
 	"qihang/internal/autostart"
 	"qihang/internal/browser"
 	"qihang/internal/i18n"
 	"qihang/internal/model"
 )
 
+// normalizeFloatMaterial maps a stored floatMaterial value onto the current
+// grammar. "" (absent in old configs, or "use the default") becomes liquid
+// glass; the follow sentinel is preserved; anything else is a preset key.
+func normalizeFloatMaterial(v string) string {
+	v = strings.TrimSpace(v)
+	switch v {
+	case autostart.FollowValue:
+		return autostart.FollowValue
+	case "":
+		return model.DefaultFloatMaterial
+	default:
+		return model.NormalizeMaterial(v)
+	}
+}
+
+// floatLookLocked resolves the float scope from config. The caller must hold
+// a.mu (read or write). It returns the preset key, the opacity override
+// (0 = use the preset's own alpha) and whether the float follows main.
+func (a *App) floatLookLocked(mainKey string, mainAlpha float64) (key string, alpha float64, follows bool) {
+	switch a.cfg.FloatMaterial {
+	case autostart.FollowValue:
+		return mainKey, mainAlpha, true
+	case "":
+		return model.DefaultFloatMaterial, 0, false
+	default:
+		return a.cfg.FloatMaterial, a.cfg.FloatGlassAlpha, false
+	}
+}
+
 // appearanceState resolves one scope. The float scope falls back to the main
-// look when it has no independent settings, and marks Follows accordingly.
+// look only when it opts into following, and marks Follows accordingly.
 func (a *App) appearanceState(scope, effective string) model.AppearanceState {
 	a.mu.RLock()
 	mainKey, mainAlpha := a.cfg.Material, a.cfg.GlassAlpha
-	floatKey, floatAlpha := a.cfg.FloatMaterial, a.cfg.FloatGlassAlpha
-	a.mu.RUnlock()
 
 	eff := normalizeEffective(effective)
 	key, alpha := mainKey, mainAlpha
 	follows := false
 	if scope == "float" {
-		follows = floatKey == ""
-		if follows {
-			key, alpha = mainKey, mainAlpha
-		} else {
-			// An independent opacity of 0 means "use the preset's own default".
-			key, alpha = floatKey, floatAlpha
-		}
+		key, alpha, follows = a.floatLookLocked(mainKey, mainAlpha)
+		// An independent opacity of 0 means "use the preset's own default"
+		// (ResolveMaterial treats a non-positive override that way).
 	}
+	a.mu.RUnlock()
 	spec, shown := model.ResolveMaterial(key, alpha)
 	// "composited" must mean "this window really shows the desktop through",
 	// not merely "the OS could do it". The Wails window's translucency is
@@ -50,10 +77,10 @@ func (a *App) appearanceState(scope, effective string) model.AppearanceState {
 		composited = browser.BackdropCapable() && spec.Frosted
 	}
 	return model.AppearanceState{
-		Materials: model.Materials(),
-		Selected:  spec.Key,
-		Alpha:     shown,
-		Effective: model.EffectiveTheme(spec, eff),
+		Materials:  model.Materials(),
+		Selected:   spec.Key,
+		Alpha:      shown,
+		Effective:  model.EffectiveTheme(spec, eff),
 		Scope:      scope,
 		Follows:    follows,
 		Composited: composited,
@@ -78,7 +105,7 @@ func (a *App) SetAppearance(key string, alpha float64, effective string) error {
 
 	a.mu.Lock()
 	changed := a.cfg.Material != k || a.cfg.GlassAlpha != v
-	follows := a.cfg.FloatMaterial == ""
+	follows := a.cfg.FloatMaterial == autostart.FollowValue
 	a.cfg.Material = k
 	a.cfg.GlassAlpha = v
 	a.mu.Unlock()
@@ -100,15 +127,22 @@ func (a *App) SetAppearance(key string, alpha float64, effective string) error {
 }
 
 // SetFloatAppearance persists an independent floating-window look. Passing
-// autostart.FollowValue clears both fields and puts the float back in
-// follow-main mode.
+// autostart.FollowValue stores the follow sentinel; an empty key means the
+// float's own default (liquid glass).
 func (a *App) SetFloatAppearance(key string, alpha float64, effective string) error {
 	follow := key == autostart.FollowValue
 	var k string
 	var v float64
 	if !follow {
-		k = model.NormalizeMaterial(key)
+		if strings.TrimSpace(key) == "" {
+			k = model.DefaultFloatMaterial
+		} else {
+			k = model.NormalizeMaterial(key)
+		}
 		v = model.ClampAlpha(alpha)
+	}
+	if follow {
+		k = autostart.FollowValue
 	}
 
 	a.mu.Lock()

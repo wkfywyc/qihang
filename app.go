@@ -18,8 +18,8 @@ import (
 	"qihang/internal/autostart"
 	"qihang/internal/browser"
 	"qihang/internal/discover"
-	"qihang/internal/i18n"
 	"qihang/internal/hotkey"
+	"qihang/internal/i18n"
 	"qihang/internal/icon"
 	"qihang/internal/launch"
 	"qihang/internal/model"
@@ -116,6 +116,9 @@ func (a *App) startup(ctx context.Context) {
 		if a.cfg.PlatformOrder == nil {
 			a.cfg.PlatformOrder = []string{}
 		}
+		if a.cfg.FloatTiles == nil {
+			a.cfg.FloatTiles = []string{}
+		}
 	}
 	if a.cfg.Lang != "" {
 		a.lang = i18n.Resolve(a.cfg.Lang)
@@ -127,9 +130,7 @@ func (a *App) startup(ctx context.Context) {
 	// rewrite a valid config.json on startup.
 	a.cfg.Material = model.NormalizeMaterial(a.cfg.Material)
 	a.cfg.GlassAlpha = model.ClampAlpha(a.cfg.GlassAlpha)
-	if a.cfg.FloatMaterial != "" {
-		a.cfg.FloatMaterial = model.NormalizeMaterial(a.cfg.FloatMaterial)
-	}
+	a.cfg.FloatMaterial = normalizeFloatMaterial(a.cfg.FloatMaterial)
 	a.cfg.FloatGlassAlpha = model.ClampAlpha(a.cfg.FloatGlassAlpha)
 	// The stored flag is only a preference: the OS is the source of truth.
 	// If the user removed the login item by hand, heal the flag in memory.
@@ -138,6 +139,12 @@ func (a *App) startup(ctx context.Context) {
 	}
 	a.cfg.Hotkey = hotkey.Normalize(a.cfg.Hotkey)
 	a.syncBackdrop()
+	// "Quiet in full-screen": poll for full-screen / do-not-disturb sessions
+	// and close the mini window when one begins (see app_quiet.go). The
+	// setting is normalised, so starting the watcher here sees the final config.
+	go a.quietWatch()
+	p := a.floatPosition()
+	a.browsers.SetFloatPosition(p.X, p.Y)
 	// Wails documents that the runtime may not be usable inside OnStartup
 	// (the window is still being created on another thread), so only record
 	// the initial visibility here — do not call Show/WindowUnminimise yet.
@@ -198,7 +205,23 @@ func (a *App) startup(ctx context.Context) {
 	if a.cfg.FloatAutoShow {
 		go func() {
 			time.Sleep(500 * time.Millisecond)
+			if a.quietNow() {
+				return
+			}
 			_ = a.browsers.OpenFloat()
+		}()
+	}
+	// If the app was launched by the OS login item while a full-screen game or
+	// video was already running, hide the workbench too, so nothing pops over
+	// the content. A user-initiated launch always shows the workbench: only
+	// autostart may hide it (the float auto-show above is still silenced).
+	// Wails documents that the runtime is unusable directly inside OnStartup,
+	// hence the delay. The hotkey (Alt+Space) or a second launch with --show
+	// can still bring the workbench back.
+	if a.quietNow() && autostart.Enabled() {
+		go func() {
+			time.Sleep(600 * time.Millisecond)
+			a.setVisible(false)
 		}()
 	}
 }
@@ -516,8 +539,8 @@ func (a *App) Bootstrap() (model.Bootstrap, error) {
 		AutoStart:      autostart.Enabled(),
 		RuleCount:      builtin,
 		Strings:        i18n.Strings(a.lang),
-		Apps:           a.apps,
-		Platforms:      a.platforms,
+		Apps:           append([]model.AppInfo(nil), a.apps...),
+		Platforms:      append([]model.Platform(nil), a.platforms...),
 		Categories:     platforms.Categories(),
 		AppDataDir:     store.Root(),
 		ExtraKeywords:  a.cfg.ExtraKeywords,
@@ -604,7 +627,7 @@ func (a *App) OpenDataDir() error {
 func (a *App) GetApps() []model.AppInfo {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.apps
+	return append([]model.AppInfo(nil), a.apps...)
 }
 
 func (a *App) Rescan() error { go a.scanAsync(true); return nil }
@@ -776,10 +799,16 @@ func (a *App) RestoreHidden() (int, error) {
 // ---------------------------------------------------------------- platforms
 
 func (a *App) reloadPlatforms() error {
-	list, err := platforms.List(a.lang, a.cfg)
+	// Snapshot the language and config under the lock: SetLang updates both
+	// while a background scan or the UI may call this concurrently.
+	a.mu.RLock()
+	lang := a.lang
+	cfg := a.cfg.Clone()
+	a.mu.RUnlock()
+	list, err := platforms.List(lang, cfg)
 	if err != nil {
-		a.emitStatus(fmt.Sprintf("%s: %v", i18n.T(a.lang, "err.platforms"), err))
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.platforms"), err)
+		a.emitStatus(fmt.Sprintf("%s: %v", i18n.T(lang, "err.platforms"), err))
+		return fmt.Errorf("%s: %w", i18n.T(lang, "err.platforms"), err)
 	}
 	a.mu.Lock()
 	for i := range list {
@@ -798,7 +827,7 @@ func (a *App) GetPlatforms() []model.Platform {
 	a.reloadPlatforms()
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	return a.platforms
+	return append([]model.Platform(nil), a.platforms...)
 }
 
 func (a *App) OpenPlatform(id string) error {
@@ -1023,6 +1052,8 @@ func (a *App) Diagnostics() (model.Diagnostics, error) {
 	lang, theme := a.lang, a.theme
 	appCount, platformCount := len(a.apps), len(a.platforms)
 	hiddenCount, lastScanAt := len(a.cfg.Hidden), a.scanAt
+	material, glassAlpha := a.cfg.Material, a.cfg.GlassAlpha
+	floatMaterial, floatGlassAlpha := a.cfg.FloatMaterial, a.cfg.FloatGlassAlpha
 	a.mu.RUnlock()
 	goVer, wailsVer := buildVersions()
 	openWindows := 0
@@ -1030,25 +1061,25 @@ func (a *App) Diagnostics() (model.Diagnostics, error) {
 		openWindows = len(a.browsers.Info())
 	}
 	return model.Diagnostics{
-		AppVersion:     AppVersion,
-		GoVersion:      goVer,
-		WailsVersion:   wailsVer,
-		Platform:       goruntime.GOOS + "/" + goruntime.GOARCH,
-		Lang:           lang,
-		Theme:          theme,
-		Material:        a.cfg.Material,
-		GlassAlpha:      a.cfg.GlassAlpha,
-		FloatMaterial:   a.cfg.FloatMaterial,
-		FloatGlassAlpha: a.cfg.FloatGlassAlpha,
+		AppVersion:      AppVersion,
+		GoVersion:       goVer,
+		WailsVersion:    wailsVer,
+		Platform:        goruntime.GOOS + "/" + goruntime.GOARCH,
+		Lang:            lang,
+		Theme:           theme,
+		Material:        material,
+		GlassAlpha:      glassAlpha,
+		FloatMaterial:   floatMaterial,
+		FloatGlassAlpha: floatGlassAlpha,
 		AutoStart:       autostart.Enabled(),
 		AppDataDir:      store.Root(),
-		WebViewDataDir: browser.UserDataDir(),
-		AppCount:       appCount,
-		PlatformCount:  platformCount,
-		OpenWindows:    openWindows,
-		HiddenCount:    hiddenCount,
-		Sources:        src,
-		LastScanAt:     lastScanAt,
+		WebViewDataDir:  browser.UserDataDir(),
+		AppCount:        appCount,
+		PlatformCount:   platformCount,
+		OpenWindows:     openWindows,
+		HiddenCount:     hiddenCount,
+		Sources:         src,
+		LastScanAt:      lastScanAt,
 	}, nil
 }
 

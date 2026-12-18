@@ -29,7 +29,7 @@ var (
 	floatMu       sync.Mutex
 	frontendFS    fs.FS
 	stateProvider func() any
-	actionHandler func(action, id string) error
+	actionHandler func(action, id string, dx, dy int) error
 	serveOnce     sync.Once
 	serveURL      string
 	serveErr      error
@@ -43,8 +43,9 @@ func SetFrontendFS(f fs.FS) {
 }
 
 // SetFloatHooks registers the two callbacks owned by the app layer. State is
-// a JSON-ready snapshot; action handles a fixed verb + a local id.
-func SetFloatHooks(state func() any, action func(string, string) error) {
+// a JSON-ready snapshot; action handles a fixed verb + a local id and, for the
+// drag verbs, the pointer delta (dx, dy) since the previous move event.
+func SetFloatHooks(state func() any, action func(action, id string, dx, dy int) error) {
 	floatMu.Lock()
 	stateProvider, actionHandler = state, action
 	floatMu.Unlock()
@@ -86,6 +87,8 @@ func FrontendURL() (string, error) {
 			var req struct {
 				Action string `json:"action"`
 				ID     string `json:"id"`
+				DX     int    `json:"dx"`
+				DY     int    `json:"dy"`
 			}
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
 				http.Error(w, "bad request", http.StatusBadRequest)
@@ -94,12 +97,13 @@ func FrontendURL() (string, error) {
 			// Fixed verbs only: an untrusted local page never gets to name
 			// an arbitrary Go method or pass a URL.
 			switch req.Action {
-			case "launch", "openPlatform", "show", "hide", "toggle", "close":
+			case "launch", "openPlatform", "show", "hide", "toggle", "close",
+				"moveFloat", "moveFloatEnd":
 			default:
 				http.Error(w, "unknown action", http.StatusBadRequest)
 				return
 			}
-			if err := action(req.Action, strings.TrimSpace(req.ID)); err != nil {
+			if err := action(req.Action, strings.TrimSpace(req.ID), req.DX, req.DY); err != nil {
 				http.Error(w, err.Error(), http.StatusBadRequest)
 				return
 			}

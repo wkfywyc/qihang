@@ -42,28 +42,49 @@ type PlatformFile struct {
 	Platforms []Platform `json:"platforms"`
 }
 
+// FloatPosition is the top-left corner of the mini floating window. The window
+// is draggable from the page; the end of a drag writes the resulting position
+// back here.
+type FloatPosition struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+
+// FloatTile is one launcher button rendered by the mini window. A tile either
+// launches a local app (Act "launch") or opens a platform (Act "openPlatform").
+type FloatTile struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	IconData string `json:"iconData,omitempty"`
+	Color    string `json:"color,omitempty"`
+	Act      string `json:"act"` // "launch"（本机应用）或 "openPlatform"（开放平台）
+}
+
 // Config is the user's mutable configuration. A missing or corrupt file is
 // healed at startup instead of overwriting anything on disk.
 type Config struct {
-	Lang            string            `json:"lang"`            // "" = follow system, "zh-CN", "en"
-	Theme           string            `json:"theme"`           // "" = follow system, "dark", "light"
-	Material        string            `json:"material"`        // main window appearance preset key
-	GlassAlpha      float64           `json:"glassAlpha"`      // main window opacity 0.20..1.00; 0 = preset default
-	FloatMaterial   string            `json:"floatMaterial"`   // floating-window preset; "" = follow main window
-	FloatGlassAlpha float64           `json:"floatGlassAlpha"` // floating-window opacity; 0 = follow main window
-	AutoStart       bool              `json:"autoStart"`       // OS login item switch
-	Hotkey          string            `json:"hotkey"`          // global summon combo; ""/unknown = default, "none" = off
-	FloatAutoShow   bool              `json:"floatAutoShow"`   // open the mini window at startup
-	Hidden          []string          `json:"hidden"`          // app IDs the user hid
-	ManualApps      []AppInfo         `json:"manualApps"`      // manual + dropped entries, survive rescans
-	CustomPlatforms []Platform        `json:"customPlatforms"` // user-added platforms
-	PlatformURLs    map[string]string `json:"platformUrls"`    // id -> user-overridden URL
-	Renames         map[string]string `json:"renames"`         // app id / platform id -> display name
-	ExtraKeywords   []string          `json:"extraKeywords"`   // user-added discovery rules, no rebuild needed
-	PlatformStatuses map[string]string `json:"platformStatuses"` // id -> status i18n key; "" clears a default badge
-	CustomIcons     map[string]string `json:"customIcons"`     // id -> image data URL chosen in the icon dialog
-	AppOrder        []string          `json:"appOrder"`        // long-press drag order of local app tiles
-	PlatformOrder   []string          `json:"platformOrder"`   // long-press drag order of platform tiles
+	Lang                string            `json:"lang"`                // "" = follow system, "zh-CN", "en"
+	Theme               string            `json:"theme"`               // "" = follow system, "dark", "light"
+	Material            string            `json:"material"`            // main window appearance preset key
+	GlassAlpha          float64           `json:"glassAlpha"`          // main window opacity 0.20..1.00; 0 = preset default
+	FloatMaterial       string            `json:"floatMaterial"`       // floating-window preset; "" = default (liquid glass), "__follow__" = follow main
+	FloatGlassAlpha     float64           `json:"floatGlassAlpha"`     // floating-window opacity; 0 = follow main window
+	AutoStart           bool              `json:"autoStart"`           // OS login item switch
+	Hotkey              string            `json:"hotkey"`              // global summon combo; ""/unknown = default, "none" = off
+	FloatAutoShow       bool              `json:"floatAutoShow"`       // open the mini window at startup
+	Hidden              []string          `json:"hidden"`              // app IDs the user hid
+	ManualApps          []AppInfo         `json:"manualApps"`          // manual + dropped entries, survive rescans
+	CustomPlatforms     []Platform        `json:"customPlatforms"`     // user-added platforms
+	PlatformURLs        map[string]string `json:"platformUrls"`        // id -> user-overridden URL
+	Renames             map[string]string `json:"renames"`             // app id / platform id -> display name
+	ExtraKeywords       []string          `json:"extraKeywords"`       // user-added discovery rules, no rebuild needed
+	PlatformStatuses    map[string]string `json:"platformStatuses"`    // id -> status i18n key; "" clears a default badge
+	CustomIcons         map[string]string `json:"customIcons"`         // id -> image data URL chosen in the icon dialog
+	AppOrder            []string          `json:"appOrder"`            // long-press drag order of local app tiles
+	PlatformOrder       []string          `json:"platformOrder"`       // long-press drag order of platform tiles
+	FloatTiles          []string          `json:"floatTiles"`          // 用户自选的磁贴 id，最多 4 个；空表示自动
+	FloatPos            *FloatPosition    `json:"floatPos,omitempty"`  // nil 表示默认位置（主屏工作区右下角）
+	PopupOverFullscreen bool              `json:"popupOverFullscreen"` // true = 全屏时仍显示浮窗；false（零值，默认）= 全屏/勿扰时保持安静
 }
 
 // Clone returns a detached copy so json.Marshal can run without holding the
@@ -79,6 +100,11 @@ func (c *Config) Clone() *Config {
 	out.ExtraKeywords = append([]string(nil), c.ExtraKeywords...)
 	out.AppOrder = append([]string(nil), c.AppOrder...)
 	out.PlatformOrder = append([]string(nil), c.PlatformOrder...)
+	out.FloatTiles = append([]string(nil), c.FloatTiles...)
+	if c.FloatPos != nil {
+		pos := *c.FloatPos
+		out.FloatPos = &pos
+	}
 	cloneMap := func(m map[string]string) map[string]string {
 		if m == nil {
 			return nil
@@ -99,16 +125,17 @@ func (c *Config) Clone() *Config {
 // NewConfig returns a fully initialised zero-state config.
 func NewConfig() *Config {
 	return &Config{
-		Hidden:          []string{},
-		ManualApps:      []AppInfo{},
-		CustomPlatforms: []Platform{},
-		PlatformURLs:    map[string]string{},
-		Renames:         map[string]string{},
-		ExtraKeywords:   []string{},
-		CustomIcons:     map[string]string{},
+		Hidden:           []string{},
+		ManualApps:       []AppInfo{},
+		CustomPlatforms:  []Platform{},
+		PlatformURLs:     map[string]string{},
+		Renames:          map[string]string{},
+		ExtraKeywords:    []string{},
+		CustomIcons:      map[string]string{},
 		PlatformStatuses: map[string]string{},
-		AppOrder:        []string{},
-		PlatformOrder:   []string{},
+		AppOrder:         []string{},
+		PlatformOrder:    []string{},
+		FloatTiles:       []string{},
 	}
 }
 
@@ -132,25 +159,25 @@ type WindowInfo struct {
 // Diagnostics is the copy-to-clipboard payload in the settings drawer. It is
 // deliberately free of cookies, login state and absolute file contents.
 type Diagnostics struct {
-	AppVersion     string         `json:"appVersion"`
-	GoVersion      string         `json:"goVersion"`
-	WailsVersion   string         `json:"wailsVersion"`
-	Platform       string         `json:"platform"`
-	Lang           string         `json:"lang"`
-	Theme          string         `json:"theme"`
-	Material       string         `json:"material"`
-	GlassAlpha     float64        `json:"glassAlpha"`
-	FloatMaterial  string         `json:"floatMaterial"`
-	FloatGlassAlpha float64       `json:"floatGlassAlpha"`
-	AutoStart      bool           `json:"autoStart"`
-	AppDataDir     string         `json:"appDataDir"`
-	WebViewDataDir string         `json:"webViewDataDir"`
-	AppCount       int            `json:"appCount"`
-	PlatformCount  int            `json:"platformCount"`
-	OpenWindows    int            `json:"openWindows"`
-	HiddenCount    int            `json:"hiddenCount"`
-	Sources        map[string]int `json:"sources"`
-	LastScanAt     int64          `json:"lastScanAt"`
+	AppVersion      string         `json:"appVersion"`
+	GoVersion       string         `json:"goVersion"`
+	WailsVersion    string         `json:"wailsVersion"`
+	Platform        string         `json:"platform"`
+	Lang            string         `json:"lang"`
+	Theme           string         `json:"theme"`
+	Material        string         `json:"material"`
+	GlassAlpha      float64        `json:"glassAlpha"`
+	FloatMaterial   string         `json:"floatMaterial"`
+	FloatGlassAlpha float64        `json:"floatGlassAlpha"`
+	AutoStart       bool           `json:"autoStart"`
+	AppDataDir      string         `json:"appDataDir"`
+	WebViewDataDir  string         `json:"webViewDataDir"`
+	AppCount        int            `json:"appCount"`
+	PlatformCount   int            `json:"platformCount"`
+	OpenWindows     int            `json:"openWindows"`
+	HiddenCount     int            `json:"hiddenCount"`
+	Sources         map[string]int `json:"sources"`
+	LastScanAt      int64          `json:"lastScanAt"`
 }
 
 // ScanCache is the last discovery result, shown immediately on startup.

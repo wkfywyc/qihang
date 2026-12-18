@@ -22,10 +22,7 @@ func (a *App) syncBackdrop() {
 	}
 	a.mu.RLock()
 	mainSpec, _ := model.ResolveMaterial(a.cfg.Material, a.cfg.GlassAlpha)
-	floatKey, floatAlpha := a.cfg.FloatMaterial, a.cfg.FloatGlassAlpha
-	if floatKey == "" { // float follows main
-		floatKey, floatAlpha = a.cfg.Material, a.cfg.GlassAlpha
-	}
+	floatKey, floatAlpha, _ := a.floatLookLocked(a.cfg.Material, a.cfg.GlassAlpha)
 	a.mu.RUnlock()
 	floatSpec, _ := model.ResolveMaterial(floatKey, floatAlpha)
 

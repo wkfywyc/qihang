@@ -74,6 +74,14 @@ export function GetFloatOpen() {
   return window['go']['main']['App']['GetFloatOpen']();
 }
 
+export function GetFloatPosition() {
+  return window['go']['main']['App']['GetFloatPosition']();
+}
+
+export function GetFloatTiles() {
+  return window['go']['main']['App']['GetFloatTiles']();
+}
+
 export function GetHotkey() {
   return window['go']['main']['App']['GetHotkey']();
 }
@@ -88,6 +96,10 @@ export function GetPlatformStatuses() {
 
 export function GetPlatforms() {
   return window['go']['main']['App']['GetPlatforms']();
+}
+
+export function GetPopupOverFullscreen() {
+  return window['go']['main']['App']['GetPopupOverFullscreen']();
 }
 
 export function GetStrings(arg1) {
@@ -182,6 +194,14 @@ export function SetFloatAutoShow(arg1) {
   return window['go']['main']['App']['SetFloatAutoShow'](arg1);
 }
 
+export function SetFloatPosition(arg1, arg2) {
+  return window['go']['main']['App']['SetFloatPosition'](arg1, arg2);
+}
+
+export function SetFloatTiles(arg1) {
+  return window['go']['main']['App']['SetFloatTiles'](arg1);
+}
+
 export function SetHotkey(arg1) {
   return window['go']['main']['App']['SetHotkey'](arg1);
 }
@@ -200,6 +220,10 @@ export function SetPlatformStatus(arg1, arg2) {
 
 export function SetPlatformURL(arg1, arg2) {
   return window['go']['main']['App']['SetPlatformURL'](arg1, arg2);
+}
+
+export function SetPopupOverFullscreen(arg1) {
+  return window['go']['main']['App']['SetPopupOverFullscreen'](arg1);
 }
 
 export function SetTheme(arg1, arg2) {

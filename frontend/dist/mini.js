@@ -3,7 +3,14 @@
    is no window.go binding. It talks to the loopback-only server in
    internal/browser/float_server.go through two JSON endpoints, and reuses the
    exact same --glass-* variable names as app.js so the independent float
-   appearance (TODO.md section C) applies here verbatim. */
+   appearance (TODO.md section C) applies here verbatim.
+
+   The window is fixed at 260x260. Pressing anywhere and moving past a small
+   threshold drags it: the native layer owns the frame, so this page sends
+   screen-space pointer deltas (moveFloat) and persists the final spot
+   (moveFloatEnd). A press that stays inside the threshold is an ordinary click.
+   It paints the four launcher tiles (straight from snap.tiles, chosen by the
+   app layer) plus one close button. */
 
 const $ = (s) => document.querySelector(s);
 const clamp01 = (v) => Math.max(0, Math.min(1, Number(v) || 0));
@@ -35,10 +42,12 @@ function appearanceVars(a) {
   const plateRGBA = (x) => `rgba(${tint[0]},${tint[1]},${tint[2]},${x})`;
   const cardRGBA = (x) => dark ? `rgba(255,255,255,${x})` : plateRGBA(x);
   const white = (x) => `rgba(255,255,255,${clamp01(x)})`;
-  // Guardrail: tiles carry names and click targets. Never let them drop
-  // below .82 even when the glass plate is much more translucent — the same
-  // "content stays legible" rule as the workbench's console/credential areas.
-  const tile = Math.max(.82, clamp01((auto && dark) ? .10 : (sp.tile != null ? sp.tile : plate + .16)));
+  // Tiles follow the preset exactly like the workbench's --glass-card, with
+  // no artificial floor: the mini window is meant to read as glass, and its
+  // tiles only carry a name and an icon. The credential/billing guardrail
+  // lives one layer down — platform windows keep an opaque WebView2 in the
+  // C/Win32 layer — so it does not need to be restated here.
+  const tile = clamp01((auto && dark) ? .10 : (sp.tile != null ? sp.tile : plate + .16));
   return { sp, composited, vars: {
     '--glass-bg': plateRGBA(plate),
     '--glass-surface': plateRGBA(clamp01(plate + (dark ? .14 : .20))),
@@ -70,68 +79,63 @@ function paintAppearance(a) {
   document.documentElement.dataset.follows = a.follows ? 'true' : 'false';
 }
 
+/* Only two i18n keys are allowed on this page: the window title and the close
+   button's accessible name. Everything else the mini window shows (tile names)
+   comes from the data, not from locale strings. */
 function applyI18n() {
-  $('#mini-title').textContent = t('float.title');
-  $('#mini-search').placeholder = t('float.search');
-  $('#mini-open').textContent = t('float.openWorkbench');
-  $('#mini-close').textContent = t('float.hide');
+  const close = $('#mini-close');
+  if (close) {
+    close.title = t('float.close');
+    close.setAttribute('aria-label', t('float.close'));
+  }
   document.title = t('float.windowTitle');
 }
 
-function iconNode(item, color) {
+function iconNode(item) {
   const box = document.createElement('div');
   box.className = 'mini-tile-icon';
   if (item.iconData) {
     const img = document.createElement('img');
     img.src = item.iconData; img.alt = '';
+    img.draggable = false; /* a native image drag would cancel the window drag */
     box.appendChild(img);
   } else {
-    box.style.background = color || '#7C5CFF';
+    box.style.background = item.color || '#7C5CFF';
     box.textContent = (item.name || '?').trim().charAt(0).toUpperCase();
   }
   return box;
 }
 
-function candidates() {
-  const q = ($('#mini-search').value || '').trim().toLowerCase();
-  const all = []
-    .concat((snap.apps || []).map((a) => Object.assign({ _act: 'launch' }, a)))
-    .concat((snap.platforms || []).map((p) => Object.assign({ _act: 'openPlatform' }, p)));
-  return all.filter((x) => !q || (x.name || '').toLowerCase().includes(q)
-    || (x.id || '').toLowerCase().includes(q)).slice(0, 8);
-}
-
+/* snap.tiles is owned by the app layer and always carries exactly four tiles:
+   {id, name, iconData, color, act} with act "launch" or "openPlatform". */
 function renderTiles() {
   const host = $('#mini-grid');
   host.innerHTML = '';
-  const items = candidates();
-  if (!items.length) {
-    const p = document.createElement('p');
-    p.className = 'mini-empty';
-    p.textContent = t('float.empty');
-    host.appendChild(p);
-    return;
-  }
-  items.forEach((item) => {
+  const tiles = (snap && Array.isArray(snap.tiles)) ? snap.tiles.slice(0, 4) : [];
+  tiles.forEach((item) => {
     const tile = document.createElement('button');
     tile.type = 'button';
     tile.className = 'mini-tile';
-    tile.appendChild(iconNode(item, item.color));
+    tile.appendChild(iconNode(item));
     const name = document.createElement('span');
     name.className = 'mini-tile-name';
     name.textContent = item.name || item.id;
     tile.appendChild(name);
-    tile.addEventListener('click', () => send(item._act, item.id));
+    tile.addEventListener('click', () => send(item.act, item.id));
     host.appendChild(tile);
   });
 }
 
-async function send(action, id) {
+async function send(action, id, dx, dy) {
+  if (!action) return;
+  const body = { action: action, id: id || '' };
+  if (Number.isFinite(dx)) body.dx = Math.trunc(dx);
+  if (Number.isFinite(dy)) body.dy = Math.trunc(dy);
   try {
     await fetch('/api/action', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: action, id: id || '' }),
+      body: JSON.stringify(body),
     });
   } catch (e) { /* status line is in the workbench; keep the mini window calm */ }
 }
@@ -141,7 +145,7 @@ async function refresh(force) {
     const r = await fetch('/api/state', { cache: 'no-store' });
     if (!r.ok) return;
     const d = await r.json();
-    const sig = JSON.stringify([d.lang, d.appearance, d.apps, d.platforms]);
+    const sig = JSON.stringify([d.lang, d.appearance, d.tiles]);
     if (!force && sig === signature) return;
     signature = sig; snap = d;
     applyI18n();
@@ -150,10 +154,110 @@ async function refresh(force) {
   } catch (e) { /* loopback server starts with the window; retry on next tick */ }
 }
 
-$('#mini-search').addEventListener('input', renderTiles);
-$('#mini-refresh').addEventListener('click', () => refresh(true));
-$('#mini-open').addEventListener('click', () => send('show'));
 $('#mini-close').addEventListener('click', () => send('close'));
+
+/* Dragging. A press anywhere on the window only becomes a drag once the pointer
+   has travelled more than DRAG_THRESHOLD; below that it stays a normal click,
+   so tiles and the close button keep working. The native layer moves the
+   window; this page only reports how far the pointer travelled. screenX/
+   screenY are used on purpose: once the window moves under the cursor,
+   clientX/clientY shift by the opposite amount and the window would oscillate.
+   Moves are coalesced to one POST per animation frame, and the requests are
+   serialised so they reach the server in order. */
+const DRAG_THRESHOLD = 6;
+let drag = null; /* { pointerId, startX, startY, lastX, lastY, active } */
+let accDx = 0, accDy = 0, rafId = 0;
+let justDragged = false;
+let actionQueue = Promise.resolve();
+
+function enqueueAction(fn) {
+  actionQueue = actionQueue.then(fn, fn);
+  return actionQueue;
+}
+
+/* Send whatever has accumulated. Only the integer part is posted; the
+   fractional remainder stays put so many tiny moves never round away. */
+function flushDrag() {
+  if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+  const dx = Math.trunc(accDx), dy = Math.trunc(accDy);
+  accDx -= dx; accDy -= dy;
+  if (!dx && !dy) return;
+  enqueueAction(() => send('moveFloat', '', dx, dy));
+}
+
+function scheduleDragFlush() {
+  if (rafId) return;
+  rafId = requestAnimationFrame(() => { rafId = 0; flushDrag(); });
+}
+
+function endDrag() {
+  if (!drag) return;
+  const wasActive = drag.active;
+  drag = null;
+  if (!wasActive) return; /* under the threshold: let the normal click through */
+  justDragged = true;
+  document.body.classList.remove('mini-dragging');
+  flushDrag();
+  enqueueAction(() => send('moveFloatEnd', ''));
+}
+
+const miniRoot = $('#mini-root');
+if (miniRoot) {
+  miniRoot.addEventListener('pointerdown', (e) => {
+    /* Any position (buttons included) may start a press; no capture and no
+       preventDefault yet, so a press that does not move stays a click. */
+    if (drag && drag.active) return;
+    if (e.button !== 0) return;
+    justDragged = false; /* a new press starts a fresh click/drag decision */
+    drag = { pointerId: e.pointerId, startX: e.screenX, startY: e.screenY,
+             lastX: e.screenX, lastY: e.screenY, active: false };
+    accDx = 0; accDy = 0;
+  });
+  miniRoot.addEventListener('pointermove', (e) => {
+    if (!drag || e.pointerId !== drag.pointerId) return;
+    if (e.pointerType === 'mouse' && e.buttons === 0) {
+      /* The release fell outside the page: drop the pending press (or end a
+         live drag) instead of hijacking the next hover move. */
+      if (drag.active) endDrag(); else drag = null;
+      return;
+    }
+    if (!drag.active) {
+      const dx = e.screenX - drag.startX, dy = e.screenY - drag.startY;
+      if (Math.hypot(dx, dy) <= DRAG_THRESHOLD) return;
+      drag.active = true;
+      e.preventDefault();
+      try { miniRoot.setPointerCapture(e.pointerId); } catch (err) {}
+      document.body.classList.add('mini-dragging');
+      /* Hand the whole travel since pointerdown to the window so it never
+         lags one threshold behind the cursor. */
+      accDx += dx; accDy += dy;
+      drag.lastX = e.screenX;
+      drag.lastY = e.screenY;
+      scheduleDragFlush();
+      return;
+    }
+    accDx += e.screenX - drag.lastX;
+    accDy += e.screenY - drag.lastY;
+    drag.lastX = e.screenX;
+    drag.lastY = e.screenY;
+    scheduleDragFlush();
+  });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((type) => {
+    miniRoot.addEventListener(type, (e) => {
+      if (!drag || e.pointerId !== drag.pointerId) return;
+      endDrag();
+    });
+  });
+  /* A drag that ends over a button can still produce one click; swallow only
+     that leftover click. Ordinary clicks have justDragged === false. */
+  miniRoot.addEventListener('click', (e) => {
+    if (!justDragged) return;
+    justDragged = false;
+    if (e.detail === 0) return; /* keyboard activation, not the drag's click */
+    e.preventDefault();
+    e.stopPropagation();
+  }, true);
+}
 
 /* No push channel into a native WebView: a cheap no-store poll keeps the mini
    tiles, language and float appearance in step with the workbench. */

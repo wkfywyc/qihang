@@ -38,10 +38,3 @@ func (a *App) SetAutoStart(enabled bool) error {
 	}
 	return nil
 }
-
-// hasAutoStart is the stored preference, used by Bootstrap/Diagnostics.
-func (a *App) hasAutoStart() bool {
-	a.mu.RLock()
-	defer a.mu.RUnlock()
-	return a.cfg.AutoStart
-}

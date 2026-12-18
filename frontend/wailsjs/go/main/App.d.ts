@@ -38,6 +38,10 @@ export function GetFloatAutoShow():Promise<boolean>;
 
 export function GetFloatOpen():Promise<boolean>;
 
+export function GetFloatPosition():Promise<model.FloatPosition>;
+
+export function GetFloatTiles():Promise<Array<string>>;
+
 export function GetHotkey():Promise<string>;
 
 export function GetMatchReasons():Promise<Array<model.MatchInfo>>;
@@ -45,6 +49,8 @@ export function GetMatchReasons():Promise<Array<model.MatchInfo>>;
 export function GetPlatformStatuses():Promise<Record<string, string>>;
 
 export function GetPlatforms():Promise<Array<model.Platform>>;
+
+export function GetPopupOverFullscreen():Promise<boolean>;
 
 export function GetStrings(arg1:string):Promise<Record<string, string>>;
 
@@ -92,6 +98,10 @@ export function SetFloatAppearance(arg1:string,arg2:number,arg3:string):Promise<
 
 export function SetFloatAutoShow(arg1:boolean):Promise<void>;
 
+export function SetFloatPosition(arg1:number,arg2:number):Promise<void>;
+
+export function SetFloatTiles(arg1:Array<string>):Promise<void>;
+
 export function SetHotkey(arg1:string):Promise<void>;
 
 export function SetLang(arg1:string):Promise<void>;
@@ -101,6 +111,8 @@ export function SetOrder(arg1:string,arg2:Array<string>):Promise<void>;
 export function SetPlatformStatus(arg1:string,arg2:string):Promise<void>;
 
 export function SetPlatformURL(arg1:string,arg2:string):Promise<void>;
+
+export function SetPopupOverFullscreen(arg1:boolean):Promise<void>;
 
 export function SetTheme(arg1:string,arg2:string):Promise<void>;
 

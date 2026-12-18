@@ -6,7 +6,7 @@ package model
 // bars. Adding a preset here (plus its i18n nameKey) is all it takes to offer
 // another look; the frontend never hard-codes the numbers.
 //
-// The parameters mirror the eight rendered glass mock-ups:
+// The parameters mirror the ten appearance presets returned by Materials():
 //
 //	Blur     backdrop blur radius in px
 //	Sat      backdrop-filter saturation
@@ -57,6 +57,11 @@ type AppearanceState struct {
 const (
 	MinGlassAlpha = 0.20
 	MaxGlassAlpha = 1.00
+	// DefaultFloatMaterial is the mini floating window's own initial look.
+	// It is independent of the workbench, which keeps the original "solid"
+	// default. "__follow__" (autostart.FollowValue) is the opt-in sentinel
+	// for "mirror the main window" and is resolved in the app layer.
+	DefaultFloatMaterial = "liquidGlass"
 )
 
 // Materials returns every selectable look in drawer order. "solid" is the
@@ -78,6 +83,12 @@ func Materials() []MaterialSpec {
 			Blur: 44, Sat: 2.05, Alpha: .36, Tint: [3]int{238, 247, 255},
 			Grain: .02, Hair: .98, Hair2: .70, Shadow: .10, Tile: .44, TileEdge: .62, TopBar: .62},
 
+		// 液态玻璃：The mini window's default. Tracks the effective theme
+		// ("auto"), which keeps it legible over both bright and dark desktops.
+		{Key: "liquidGlass", NameKey: "material.liquidGlass", Theme: "auto", Frosted: true,
+			Blur: 34, Sat: 2.15, Alpha: .34, Tint: [3]int{240, 247, 255},
+			Grain: .02, Hair: .98, Hair2: .78, Shadow: .20, Tile: .50, TileEdge: .70, TopBar: .58},
+
 		{Key: "mica", NameKey: "material.mica", Theme: "light", Frosted: true,
 			Blur: 7, Sat: 1.1, Alpha: .88, Tint: [3]int{248, 249, 252},
 			Grain: .04, Hair: .45, Hair2: .20, Shadow: .16, Tile: .80, TileEdge: .92, TopBar: .16},
@@ -97,12 +108,6 @@ func Materials() []MaterialSpec {
 		{Key: "prismHaze", NameKey: "material.prismHaze", Theme: "light", Frosted: true,
 			Blur: 34, Sat: 2.8, Alpha: .50, Tint: [3]int{252, 251, 255},
 			Grain: .03, Hair: .85, Hair2: .45, Shadow: .16, Tile: .54, TileEdge: .72, TopBar: .38},
-
-		// Honeycomb glass. Unlike the flat presets, each hexagon samples and
-		// enlarges its own patch of the backdrop before blurring it. The
-		// overscan/bleed padding, cell size and highlight come from the shared
-		// --glass-* variables on the frontend; the decoration never touches
-		// tile hit-testing or long-press reordering.
 	}
 }
 

@@ -214,12 +214,13 @@ func (a *App) applyConfig(cfg *model.Config) {
 	if cfg.PlatformOrder == nil {
 		cfg.PlatformOrder = []string{}
 	}
+	if cfg.FloatTiles == nil {
+		cfg.FloatTiles = []string{}
+	}
 	cfg.Theme = normalizeTheme(cfg.Theme)
 	cfg.Material = model.NormalizeMaterial(cfg.Material)
 	cfg.GlassAlpha = model.ClampAlpha(cfg.GlassAlpha)
-	if cfg.FloatMaterial != "" {
-		cfg.FloatMaterial = model.NormalizeMaterial(cfg.FloatMaterial)
-	}
+	cfg.FloatMaterial = normalizeFloatMaterial(cfg.FloatMaterial)
 	cfg.FloatGlassAlpha = model.ClampAlpha(cfg.FloatGlassAlpha)
 	cfg.Hotkey = hotkey.Normalize(cfg.Hotkey)
 	// An imported config must not silently summon a mini window forever; the
@@ -240,6 +241,10 @@ func (a *App) applyConfig(cfg *model.Config) {
 
 	discover.SetExtraKeywords(cfg.ExtraKeywords)
 	a.syncBackdrop()
+	p := a.floatPosition()
+	if a.browsers != nil {
+		a.browsers.SetFloatPosition(p.X, p.Y)
+	}
 	if err := a.applyHotkey(cfg.Hotkey); err != nil {
 		a.emitStatus(fmt.Sprintf("%s: %v", i18n.T(a.lang, "err.hotkey"), err))
 	}

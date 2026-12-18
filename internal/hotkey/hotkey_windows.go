@@ -20,12 +20,12 @@ var (
 	user32   = windows.NewLazySystemDLL("user32.dll")
 	kernel32 = windows.NewLazySystemDLL("kernel32.dll")
 
-	pRegisterHotKey    = user32.NewProc("RegisterHotKey")
-	pUnregisterHotKey  = user32.NewProc("UnregisterHotKey")
-	pGetMessageW       = user32.NewProc("GetMessageW")
-	pPostThreadMessage = user32.NewProc("PostThreadMessageW")
-	pTranslateMessage  = user32.NewProc("TranslateMessage")
-	pDispatchMessageW  = user32.NewProc("DispatchMessageW")
+	pRegisterHotKey     = user32.NewProc("RegisterHotKey")
+	pUnregisterHotKey   = user32.NewProc("UnregisterHotKey")
+	pGetMessageW        = user32.NewProc("GetMessageW")
+	pPostThreadMessage  = user32.NewProc("PostThreadMessageW")
+	pTranslateMessage   = user32.NewProc("TranslateMessage")
+	pDispatchMessageW   = user32.NewProc("DispatchMessageW")
 	pGetCurrentThreadID = kernel32.NewProc("GetCurrentThreadId")
 )
 
