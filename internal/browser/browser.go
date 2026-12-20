@@ -424,16 +424,20 @@ func DecidePolicy(baseURL, targetURL string) int {
 }
 
 func sameSite(a, b string) bool {
-	host := func(s string) string {
+	// Compare scheme as well as host. A same-host http:// target must not be
+	// treated as "same site" and loaded in place: that would downgrade an
+	// authenticated https console to plaintext and expose its cookies.
+	parts := func(s string) (string, string) {
 		u, err := url.Parse(s)
 		if err != nil || u.Host == "" {
-			return ""
+			return "", ""
 		}
 		h := strings.ToLower(u.Hostname())
-		return strings.TrimPrefix(h, "www.")
+		return strings.ToLower(u.Scheme), strings.TrimPrefix(h, "www.")
 	}
-	ha, hb := host(a), host(b)
-	return ha != "" && ha == hb
+	sa, ha := parts(a)
+	sb, hb := parts(b)
+	return ha != "" && ha == hb && sa == sb
 }
 
 // externalURLFromMessage parses the WebView2 web-message that NavigationGuard
