@@ -109,14 +109,14 @@ func main() {
 	}
 
 	err := wails.Run(&options.App{
-		Title:     "qihang",
-		Width:     1180,
-		Height:    780,
-		MinWidth:  900,
-		MinHeight: 600,
-		Frameless: true,
+		Title:            "qihang",
+		Width:            1180,
+		Height:           780,
+		MinWidth:         900,
+		MinHeight:        600,
+		Frameless:        true,
 		BackgroundColour: &options.RGBA{R: 15, G: 17, B: 21, A: bgAlpha},
-		AssetServer: &assetserver.Options{Assets: assets},
+		AssetServer:      &assetserver.Options{Assets: assets},
 
 		CSSDragProperty: "--wails-draggable",
 		CSSDragValue:    "drag",
@@ -130,7 +130,7 @@ func main() {
 		// Repeated launches focus the existing workbench instead of creating
 		// a second instance (named mutex on Windows, dbus name on Linux).
 		SingleInstanceLock: &options.SingleInstanceLock{
-			UniqueId:              "qihang-6e9b1c2a-4d3f-4a88-9c21-7f0a5e3d8b41",
+			UniqueId:               "qihang-6e9b1c2a-4d3f-4a88-9c21-7f0a5e3d8b41",
 			OnSecondInstanceLaunch: app.onSecondInstanceLaunch,
 		},
 
