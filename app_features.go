@@ -13,6 +13,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -20,14 +21,15 @@ import (
 
 	"qihang/internal/autostart"
 	"qihang/internal/discover"
-	"qihang/internal/hotkey"
 	"qihang/internal/i18n"
 	"qihang/internal/model"
 	"qihang/internal/platforms"
 	"qihang/internal/store"
 )
 
-const maxImportBytes = 8 << 20 // a config with icon data URLs can be large, but never this large
+// A config with many 512 KiB custom icons can legitimately exceed 8 MiB as a
+// JSON export, so import and export share a generous bounded-read limit.
+const maxImportBytes = 64 << 20
 
 // ------------------------------------------------------------------ D1 matches
 
@@ -95,7 +97,7 @@ func (a *App) GetPlatformStatuses() map[string]string {
 func (a *App) SetPlatformStatus(id, key string) error {
 	id = strings.TrimSpace(id)
 	if id == "" || !platforms.ValidStatus(key) {
-		return fmt.Errorf("%s", i18n.T(a.lang, "err.status"))
+		return fmt.Errorf("%s", i18n.T(a.langNow(), "err.status"))
 	}
 	a.mu.Lock()
 	if a.cfg.PlatformStatuses == nil {
@@ -114,7 +116,7 @@ func (a *App) SetPlatformStatus(id, key string) error {
 		return err
 	}
 	a.emit(EvtPlatforms, a.platformsSnapshot())
-	a.emitStatus(i18n.T(a.lang, "status.badgeChanged"))
+	a.emitStatus(i18n.T(a.langNow(), "status.badgeChanged"))
 	return nil
 }
 
@@ -128,12 +130,12 @@ func configFilter() []runtime.FileFilter {
 // leaves the machine; this is a plain file save, not sync or upload.
 func (a *App) ExportConfig() error {
 	path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
-		Title:           i18n.T(a.lang, "config.exportTitle"),
+		Title:           i18n.T(a.langNow(), "config.exportTitle"),
 		DefaultFilename: "qihang-config.json",
 		Filters:         configFilter(),
 	})
 	if err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.export"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.export"), err)
 	}
 	if path == "" { // cancelled
 		return nil
@@ -143,12 +145,12 @@ func (a *App) ExportConfig() error {
 	a.mu.RUnlock()
 	b, err := json.MarshalIndent(snap, "", "  ")
 	if err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.export"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.export"), err)
 	}
 	if err := os.WriteFile(path, append(b, '\n'), 0o600); err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.export"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.export"), err)
 	}
-	a.emitStatus(i18n.T(a.lang, "status.configExported"))
+	a.emitStatus(i18n.T(a.langNow(), "status.configExported"))
 	return nil
 }
 
@@ -156,73 +158,46 @@ func (a *App) ExportConfig() error {
 // atomically replaces config.json and applies it live without a restart.
 func (a *App) ImportConfig() error {
 	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
-		Title:   i18n.T(a.lang, "config.importTitle"),
+		Title:   i18n.T(a.langNow(), "config.importTitle"),
 		Filters: configFilter(),
 	})
 	if err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.import"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.import"), err)
 	}
 	if path == "" { // cancelled
 		return nil
 	}
-	b, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return fmt.Errorf("%s", i18n.T(a.langNow(), "err.import"))
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, maxImportBytes+1))
 	if err != nil || len(b) > maxImportBytes {
-		return fmt.Errorf("%s", i18n.T(a.lang, "err.import"))
+		return fmt.Errorf("%s", i18n.T(a.langNow(), "err.import"))
 	}
 	var cfg model.Config
 	if err := json.Unmarshal(b, &cfg); err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "config.importInvalid"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "config.importInvalid"), err)
 	}
+	normalizeConfig(&cfg)
+	// The OS login item is authoritative; never let a backup create one.
+	cfg.AutoStart = autostart.Enabled()
 	if err := store.WriteJSON(store.ConfigFile, &cfg); err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.import"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.import"), err)
 	}
 	a.applyConfig(&cfg)
-	a.emitStatus(i18n.T(a.lang, "status.configImported"))
+	// Imported discovery rules must take effect without a restart, so run one
+	// scan with the same rule engine the settings drawer uses.
+	go a.scanAsync(true)
+	a.emitStatus(i18n.T(a.langNow(), "status.configImported"))
 	return nil
 }
 
 // applyConfig pushes a freshly loaded config into every live subsystem. It is
 // the same order of operations as startup, minus the initial scan.
 func (a *App) applyConfig(cfg *model.Config) {
-	if cfg.ManualApps == nil {
-		cfg.ManualApps = []model.AppInfo{}
-	}
-	if cfg.CustomPlatforms == nil {
-		cfg.CustomPlatforms = []model.Platform{}
-	}
-	if cfg.Hidden == nil {
-		cfg.Hidden = []string{}
-	}
-	if cfg.PlatformURLs == nil {
-		cfg.PlatformURLs = map[string]string{}
-	}
-	if cfg.Renames == nil {
-		cfg.Renames = map[string]string{}
-	}
-	if cfg.ExtraKeywords == nil {
-		cfg.ExtraKeywords = []string{}
-	}
-	if cfg.CustomIcons == nil {
-		cfg.CustomIcons = map[string]string{}
-	}
-	if cfg.PlatformStatuses == nil {
-		cfg.PlatformStatuses = map[string]string{}
-	}
-	if cfg.AppOrder == nil {
-		cfg.AppOrder = []string{}
-	}
-	if cfg.PlatformOrder == nil {
-		cfg.PlatformOrder = []string{}
-	}
-	if cfg.FloatTiles == nil {
-		cfg.FloatTiles = []string{}
-	}
-	cfg.Theme = normalizeTheme(cfg.Theme)
-	cfg.Material = model.NormalizeMaterial(cfg.Material)
-	cfg.GlassAlpha = model.ClampAlpha(cfg.GlassAlpha)
-	cfg.FloatMaterial = normalizeFloatMaterial(cfg.FloatMaterial)
-	cfg.FloatGlassAlpha = model.ClampAlpha(cfg.FloatGlassAlpha)
-	cfg.Hotkey = hotkey.Normalize(cfg.Hotkey)
+	normalizeConfig(cfg)
 	// An imported config must not silently summon a mini window forever; the
 	// switch is applied explicitly only when the user enables it in the drawer.
 	// (Kept as-is here so a backup round-trips faithfully.)
@@ -232,10 +207,11 @@ func (a *App) applyConfig(cfg *model.Config) {
 
 	a.mu.Lock()
 	a.cfg = cfg
-	a.lang = i18n.Resolve(cfg.Lang)
+	lang := i18n.Resolve(cfg.Lang)
 	if cfg.Lang == "" {
-		a.lang = i18n.Detect()
+		lang = i18n.Detect()
 	}
+	a.lang = lang
 	a.theme = cfg.Theme
 	a.mu.Unlock()
 
@@ -246,14 +222,20 @@ func (a *App) applyConfig(cfg *model.Config) {
 		a.browsers.SetFloatPosition(p.X, p.Y)
 	}
 	if err := a.applyHotkey(cfg.Hotkey); err != nil {
-		a.emitStatus(fmt.Sprintf("%s: %v", i18n.T(a.lang, "err.hotkey"), err))
+		a.emitStatus(fmt.Sprintf("%s: %v", i18n.T(lang, "err.hotkey"), err))
 	}
 	if a.browsers != nil {
-		a.browsers.SetLang(a.lang)
+		a.browsers.SetLang(lang)
 	}
 	a.mergeApps()
+	// reloadPlatforms emits its own localized error; keep pushing the rest of
+	// the imported settings so one bad platform file cannot strand the UI.
 	_ = a.reloadPlatforms()
-	a.emit(EvtLang, map[string]any{"lang": a.lang, "strings": i18n.Strings(a.lang)})
+	a.emit(EvtLang, map[string]any{
+		"lang":       lang,
+		"strings":    i18n.Strings(lang),
+		"preference": cfg.Lang,
+	})
 	a.emit(EvtApps, a.appsSnapshot())
 	a.emit(EvtPlatforms, a.platformsSnapshot())
 	a.emitAppearance("main", "")

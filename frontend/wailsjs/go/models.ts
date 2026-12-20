@@ -76,6 +76,7 @@ export namespace model {
 	    materials: MaterialSpec[];
 	    selected: string;
 	    alpha: number;
+	    alphaOverride: number;
 	    effective: string;
 	    scope: string;
 	    follows: boolean;
@@ -90,6 +91,7 @@ export namespace model {
 	        this.materials = this.convertValues(source["materials"], MaterialSpec);
 	        this.selected = source["selected"];
 	        this.alpha = source["alpha"];
+	        this.alphaOverride = source["alphaOverride"];
 	        this.effective = source["effective"];
 	        this.scope = source["scope"];
 	        this.follows = source["follows"];

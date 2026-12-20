@@ -52,7 +52,7 @@
 
   <!-- Bottom-right control strip: the settings gear lives here, not in a tab. -->
   <footer id="statusbar">
-    <span id="status-text" data-i18n="status.ready"></span>
+    <span id="status-text" role="status" aria-live="polite" aria-atomic="true" data-i18n="status.ready"></span>
     <span id="counts"></span>
     <span class="status-actions">
       <button id="btn-quick-theme" type="button" class="status-btn" title="" data-i18n-title="status.quickTheme">☾</button>
@@ -64,16 +64,16 @@
 
   <!-- Settings drawer -->
   <div id="drawer-overlay" class="overlay hidden"></div>
-  <aside id="drawer" class="drawer hidden" aria-hidden="true">
+  <aside id="drawer" class="drawer hidden" role="dialog" aria-modal="true" aria-labelledby="drawer-title" aria-hidden="true">
     <div class="drawer-head">
-      <strong data-i18n="drawer.title"></strong>
+      <strong id="drawer-title" data-i18n="drawer.title"></strong>
       <button id="drawer-close" type="button" class="icon-btn" title="" data-i18n-title="drawer.close">×</button>
     </div>
     <div class="drawer-body">
       <section class="drawer-section">
         <h4 data-i18n="drawer.appearance"></h4>
         <div class="field-row">
-          <label data-i18n="settings.language"></label>
+          <label for="lang-select" data-i18n="settings.language"></label>
           <select id="lang-select">
             <option value="" data-i18n="settings.followSystem"></option>
             <option value="zh-CN" data-i18n="settings.zhCN"></option>
@@ -81,7 +81,7 @@
           </select>
         </div>
         <div class="field-row">
-          <label data-i18n="settings.theme"></label>
+          <label for="theme-select" data-i18n="settings.theme"></label>
           <select id="theme-select">
             <option value="" data-i18n="settings.themeFollow"></option>
             <option value="dark" data-i18n="settings.themeDark"></option>
@@ -89,13 +89,13 @@
           </select>
         </div>
         <div class="field-row">
-          <label data-i18n="settings.material"></label>
+          <label for="material-select" data-i18n="settings.material"></label>
           <select id="material-select"></select>
         </div>
         <p class="note" data-i18n="settings.materialHint"></p>
         <p class="note" id="composited-note"></p>
         <div class="field-row alpha-row">
-          <label data-i18n="settings.glassAlpha"></label>
+          <label for="glass-alpha" data-i18n="settings.glassAlpha"></label>
           <input id="glass-alpha" type="range" min="20" max="100" step="1" value="58">
           <span class="alpha-value" id="glass-alpha-value">0.58</span>
         </div>
@@ -117,7 +117,7 @@
         </label>
         <p class="note" data-i18n="settings.quietFullscreenHint"></p>
         <div class="field-row">
-          <label data-i18n="settings.hotkey"></label>
+          <label for="hotkey-combo" data-i18n="settings.hotkey"></label>
           <select id="hotkey-combo"></select>
         </div>
         <p class="note" data-i18n="settings.hotkeyHint"></p>
@@ -135,7 +135,7 @@
       <section class="drawer-section">
         <h4 data-i18n="settings.floatAppearance"></h4>
         <div class="field-row">
-          <label data-i18n="settings.material"></label>
+          <label for="float-material-select" data-i18n="settings.material"></label>
           <select id="float-material-select"></select>
         </div>
         <label class="check-row">
@@ -143,7 +143,7 @@
           <span data-i18n="settings.floatFollow"></span>
         </label>
         <div class="field-row alpha-row float-alpha-row">
-          <label data-i18n="settings.glassAlpha"></label>
+          <label for="float-glass-alpha" data-i18n="settings.glassAlpha"></label>
           <input id="float-glass-alpha" type="range" min="20" max="100" step="1" value="58">
           <span class="alpha-value" id="float-glass-alpha-value">0.58</span>
         </div>
@@ -199,11 +199,11 @@
         <h4 data-i18n="drawer.badges"></h4>
         <p class="note" data-i18n="drawer.badges.hint"></p>
         <div class="field-row">
-          <label data-i18n="badge.platform"></label>
+          <label for="badge-platform" data-i18n="badge.platform"></label>
           <select id="badge-platform"></select>
         </div>
         <div class="field-row">
-          <label data-i18n="badge.state"></label>
+          <label for="badge-state" data-i18n="badge.state"></label>
           <select id="badge-state"></select>
         </div>
         <div class="drawer-actions">
@@ -256,10 +256,10 @@
   </aside>
 
   <!-- Ctrl+K command palette -->
-  <div id="palette" class="palette-layer hidden">
+  <div id="palette" class="palette-layer hidden" role="dialog" aria-modal="true" aria-labelledby="palette-title">
     <div class="palette">
       <div class="palette-head">
-        <strong data-i18n="search.title"></strong>
+        <strong id="palette-title" data-i18n="search.title"></strong>
         <span class="hint" data-i18n="search.hint"></span>
       </div>
       <input id="palette-input" type="text" placeholder="" autocomplete="off" />
@@ -269,7 +269,7 @@
 
   <!-- Custom icon dialog (contains its own unofficial-affiliation notice) -->
   <div id="icon-layer" class="modal-layer hidden">
-    <div class="modal icon-modal">
+    <div class="modal icon-modal" role="dialog" aria-modal="true" aria-labelledby="icon-title">
       <div class="modal-head">
         <h3 id="icon-title"></h3>
         <button id="icon-close" type="button" class="icon-btn" title="" data-i18n-title="drawer.close">×</button>

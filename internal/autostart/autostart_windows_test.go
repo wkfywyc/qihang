@@ -3,9 +3,11 @@
 package autostart
 
 import (
+	"errors"
 	"os"
 	"testing"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -33,6 +35,12 @@ func TestSetEnabledRoundTrip(t *testing.T) {
 	}()
 
 	if err := Set(true); err != nil {
+		// Sandboxed CI / locked-down sessions may deny HKCU writes. That is an
+		// environment restriction, not a product failure: skip instead of
+		// reporting a red suite that cannot exercise the registry at all.
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			t.Skipf("HKCU Run key is not writable in this environment: %v", err)
+		}
 		t.Fatalf("Set(true): %v", err)
 	}
 	if !Enabled() {

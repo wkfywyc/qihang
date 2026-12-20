@@ -1,7 +1,7 @@
 # 启航地 · 待办清单
 
 > 记录已确认要做、但**尚未实现**的功能与验证项。已实现项不写在这里；每次动工前先回来对一遍，避免把"想做"写成"已做"。
-> 更新：2026-12-18
+> 更新：2026-12-20
 
 ---
 
@@ -19,6 +19,7 @@
 - **B3 窗口层真合成与降级**（本轮完成），见 B3 小节；十个预设中除纯色（`solid`）外的九个磨砂档对应原生 Acrylic 背板材质
 - **B2 迷你浮窗实体**（本轮完成）：置顶 / 可拖动 / 位置可设 / `browser.Manager` 纳入 / 本地回环服务 / `mini.html`，详见 B2 小节；C 节独立外观已接到真实浮窗
 - 六边形网格方案（原 C2）按用户决定**整体放弃**，代码、文案、文档、预设与校验残留已清除，现为十档
+- **上传前加固（2026-12-20）**：配置读取失败不再被当作损坏覆盖；回环服务增加 Host/Origin/`application/json` 校验与超时；外链仅允许 `http(s)`；导入配置归一化后落盘并立即重扫；切换材质不再把旧预设的解析透明度写成显式覆盖；前端弹窗/导入/语言切换状态与快捷键可访问性修复；新增配置、存储、回环服务、外链、热键、图标测试
 
 ---
 
@@ -37,7 +38,7 @@
 - [x] 可拖动（页面 pointer 拖动 → `moveFloat` → `MoveFloatBy`；抬起 `moveFloatEnd` 写回 `floatPos`）、无原生标题栏、不可缩放（Windows 的 `wmNcHitTest` 对浮窗直接返回 `htClient`，创建样式不带 `wsThickFrame`；Linux 不挂 GTK titlebar、`gtk_window_set_resizable(FALSE)`），WebView 铺满整个窗口；位置同时支持拖动与在设置抽屉「浮窗内容与位置」里输入 X/Y 坐标设置（`config.json` 新增 `floatPos`，`nil` = 主屏工作区右下角（边距 24），失败回退 880,120；保存后已打开的浮窗立即移动）。**浮窗页是独立 WebView，不加载 `app.js`，因此不存在与磁贴长按 420ms / 350ms 点击抑制抢指针的问题**；若日后把主前端搬进浮窗，仍需沿用那套抑制
 - [x] 纳入 `browser.Manager`：`FloatWindowID` 固定 id、`OpenFloat` / `CloseFloat` / `HasFloat`、`windows:changed` 事件、右下角「窗口 n」托盘（浮窗无外部 URL 时 ↗ 自动隐藏）、聚焦/关闭/一键全关
 - [x] 复用 `ApplyTheme` / `ApplyLang`（行为不变）：浮窗已无自绘顶栏，`ApplyTheme` 仍更新主题状态与 DWM 暗色模式、`ApplyLang` 仍更新窗口标题；Windows 与 Linux 两份 `openFloatWindow` 实现同构于平台窗口。本轮窗口层为浮窗新增 `NativeWindow` 接口方法 `Move(x, y int)`（Windows 用 `SetWindowPos`、Linux 用 `g_idle_add` + `gtk_window_move`），`Manager` 新增 `SetFloatPosition(x, y int)`、`MoveFloatBy(dx, dy int)`、`FloatPosition()` 与常量 `FloatWidth` / `FloatHeight`，`openFloatWindow` 签名新增 `x, y` 参数；默认位置由 `DefaultFloatPosition` 计算（Windows `floatpos_windows.go`、Linux `floatpos_linux.go` + `browser_linux_c.go` 的 `qihang_browser_work_area`）
-- [x] **Wails v2 绑定缺口**：唯一 Wails 窗口才有 `window.go`，故新增 `internal/browser/float_server.go`——`127.0.0.1` 随机端口只读服务内嵌 `frontend/dist`，`GET /api/state`（文案 + 两栏磁贴 + `tiles`（至多 4 个）+ float 外观）/ `POST /api/action`（8 个白名单动词，含 `moveFloat` / `moveFloatEnd`，请求体带 `dx` / `dy`，id 只查本地表）；`mini.js` 复用 `--glass-*` 推导，3s no-store 轮询。浮窗内容由用户自选（`config.json` 新增 `floatTiles`，最多 4 个；未选满按 本机应用 → 开放平台 自动补足），位置可拖动或输入坐标，新增绑定 `GetFloatTiles` / `SetFloatTiles` / `GetFloatPosition` / `SetFloatPosition`
+- [x] **Wails v2 绑定缺口**：唯一 Wails 窗口才有 `window.go`，故新增 `internal/browser/float_server.go`——`127.0.0.1` 随机端口只读服务内嵌 `frontend/dist`，`GET /api/state`（文案 + `tiles`（至多 4 个）+ float 外观）/ `POST /api/action`（8 个白名单动词，含 `moveFloat` / `moveFloatEnd`，请求体带 `dx` / `dy`，id 只查本地表，要求同源 `application/json`）；`mini.js` 复用 `--glass-*` 推导，3s no-store 轮询。浮窗内容由用户自选（`config.json` 新增 `floatTiles`，最多 4 个；未选满按 本机应用 → 开放平台 自动补足），位置可拖动或输入坐标，新增绑定 `GetFloatTiles` / `SetFloatTiles` / `GetFloatPosition` / `SetFloatPosition`
 - [x] **自启**：`config.json` 的 `floatAutoShow`（与「开机自启」独立），抽屉开关 + 「显示 / 隐藏浮窗」按钮（`ToggleFloat` / `GetFloatOpen` / `GetFloatAutoShow` / `SetFloatAutoShow`）；启动 500ms 后自动 `OpenFloat`，避开 Wails 窗口初始化（启动时处于全屏 / 勿扰则默认不自动打开，见 G 节）
 - [x] **全局热键唤起/收起**（F2，本轮完成）：`internal/hotkey` 双实现（Windows `RegisterHotKey` + 独立锁线程消息循环 / Linux 不引 X11 cgo，降级为 `--toggle` 等价链路），组合文法与白名单校验、注册失败回滚、`config.json` 归一化存储、抽屉下拉 + 不支持平台提示；`OnSecondInstanceLaunch` 支持 `--toggle` / `--show` / `--hide`
 
@@ -74,7 +75,7 @@
 
 - [x] **扫描结果的「为什么命中」**：`discover.Explain` 与 `IsAIApp` 共用同一套规则与归一化；抽屉「命中依据」列出每个磁贴命中的关键词与字段（名称 / 路径 / 可执行文件 / 启动参数 / 图标提示），手动添加条目标注来源。实测 3 条样例渲染正确。
 - [x] **平台状态角标本地可编辑**：4 个默认角标提到 `DefaultStatus`，用户覆盖存 `config.json` 的 `platformStatuses`；`StatusKeys()` 白名单（无 / 停服 / 海外站 / 门户页）在写入前校验，抽屉可逐平台改或清除。`platforms.json` 仍是严格五列，不联网取公告、不滑向自动更新；`check.py` 同步改为校验新表与可选键。实测清空与改标均正确下发。
-- [x] **`config.json` 本地导出 / 导入**：`ExportConfig` / `ImportConfig` 走原生文件对话框，导出当前配置快照；导入有 8 MB 上限 + JSON 校验 + 原子写回，`applyConfig` 即时重推语言、规则、磁贴、平台、两套外观，OS 登录项仍为唯一事实来源。只做本机文件，不碰云同步。
+- [x] **`config.json` 本地导出 / 导入**：`ExportConfig` / `ImportConfig` 走原生文件对话框，导出当前配置快照；导入有 64 MB 上限（与多枚自定义图标的导出体积对齐）+ JSON 校验 + 归一化后原子写回，`applyConfig` 即时重推语言、规则、磁贴、平台、两套外观，并立即按新规则重扫，OS 登录项仍为唯一事实来源。只做本机文件，不碰云同步。
 - [x] **命令行 `qihang --open <id>`**：`main.go` 解析 `--open <id>` / `--open=<id>`；冷启动延迟 300ms 打开控制台，已有实例经 `OnSecondInstanceLaunch` 的 `Args` 转发（官方已确认字段名）。参数被当作不可信输入，只查本地平台表，绝不当 URL 用。
 
 **明确不做**（沿用 README 非目标）：全盘磁盘扫描、自动更新、插件系统、macOS、云同步、AI 聊天、任何账号代理或数据上报；主窗口毛玻璃化不动 Wails v2 生命周期。

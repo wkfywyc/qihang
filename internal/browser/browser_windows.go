@@ -280,8 +280,8 @@ func wndProc(hwnd windows.Handle, message uint32, wParam, lParam uintptr) uintpt
 			if pt.Y >= 0 && pt.Y < int32(bar) {
 				w := int(r.Right - r.Left)
 				minR, closeR, extR := buttonRects(w, bar, dpiScale(hwnd))
-				_ = minR
-				if pt.X >= closeR.Left || (!s.isFloat && pt.X >= extR.Left && pt.X < extR.Right) {
+				inRect := func(rc rect) bool { return pt.X >= rc.Left && pt.X < rc.Right }
+				if inRect(minR) || inRect(closeR) || inRect(extR) {
 					return htClient
 				}
 				return htCaption
@@ -638,6 +638,14 @@ func newChromium(viewHwnd windows.Handle, url string, bgMode int) (*edge.Chromiu
 	if c == nil {
 		return nil, fmt.Errorf("edge.NewChromium returned nil")
 	}
+	// WebView2 opens target=_blank / window.open in an untracked popup by
+	// default. NavigationGuard intercepts those in the page and posts cross-site
+	// http(s) URLs here, so they open in the system browser instead.
+	c.MessageCallback = func(message string) {
+		if u := externalURLFromMessage(message); u != "" {
+			go func() { _ = launch.OpenExternal(u) }()
+		}
+	}
 	c.DataPath = UserDataDir()
 	if !c.Embed(uintptr(viewHwnd)) {
 		return nil, fmt.Errorf("WebView2 controller could not embed in child HWND")
@@ -652,9 +660,9 @@ func newChromium(viewHwnd windows.Handle, url string, bgMode int) (*edge.Chromiu
 	case chromiumBgLight:
 		c.SetBackgroundColour(0xf3, 0xf5, 0xf9, 255)
 	}
-	// NewWindowRequested is handled by go-webview2 (same-WebView navigation),
-	// reinforced by the injected guard: same-site stays here, cross-site is
-	// available through the always-present ↗ button.
+	// The injected guard handles target=_blank / window.open: same-site stays
+	// here, cross-site http(s) is posted to MessageCallback and opened in the
+	// system browser (the always-present ↗ button remains the manual escape).
 	c.Init(NavigationGuard)
 	c.Navigate(url)
 	return c, nil

@@ -60,10 +60,11 @@ Output lands in `build/bin/` as a single-file executable.
 
 > **Go version**: Wails v2.10.2's binding generator is incompatible with Go 1.23+ (it fails with `internal error: package ... without types was imported from ...`). Use Go 1.22.x, or `GOTOOLCHAIN=go1.22.12 wails build ...` to switch automatically. If `proxy.golang.org` is unreachable, use `GOPROXY=https://goproxy.cn,direct`. Ubuntu 24.04 ships only `webkit2gtk-4.1`, so create a `webkit2gtk-4.0.pc` alias (CI does this automatically — see `.github/workflows/build.yml`).
 
-Static self-check without a Go toolchain:
+Static self-check (no Go toolchain needed) and the Go unit tests:
 
 ```bash
 python3 build/check.py
+go test ./...
 ```
 
 ---
@@ -124,6 +125,8 @@ Pushing a `v*` tag triggers cross-platform builds and attaches artifacts to the 
 | `build-windows` | windows-latest | `qihang.exe` + Inno Setup installer |
 | `build-linux` | ubuntu-latest | single `qihang` binary + AppImage + `.deb` |
 
+The Windows build job runs the full `go test ./...` before packaging; the Linux job runs `go test ./internal/...` (avoiding GDK queries on a headless runner).
+
 The repository root ships a committed pre-built `qihang.exe` (kept by an explicit `!/qihang.exe` exception in `.gitignore`); outputs under `/build/bin/` and `/build/dist/` are not committed and come from local builds or Actions.
 
 ## Glass and system requirements
@@ -141,6 +144,7 @@ Detection is at runtime (`BackdropCapable()`: reads `CurrentBuild` and probes th
 ## Known limitations
 
 - Built-in windows do not share cookies with the system browser, so each console needs one login inside the app (the session then persists).
+- Cross-site links in built-in windows send only `http(s)` URLs to the system browser; `file:`, custom URI schemes and other protocols are refused so a console page cannot launch local protocol handlers.
 - Platform icons depend on runtime favicon fetching and may fail or change when a site redesigns; use "Choose a local image…" for a stable result.
 - The Windows native-window coupling to `go-webview2` is confined to `newChromium()` in `internal/browser/browser_windows.go`; Linux pins the `webkit2gtk-4.0` pkg-config name.
 - Fullscreen quieting relies on system state detection: Windows uses `SHQueryUserNotificationState` — states 3/4/6 always count as fullscreen or do-not-disturb, while state 2 counts only when the foreground window fills its display, has no caption and belongs to another process; on failure the same foreground check is used. Linux does not detect fullscreen yet. Real-device behaviour on Windows 10 still needs confirmation.

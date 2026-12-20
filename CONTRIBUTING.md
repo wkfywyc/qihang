@@ -24,7 +24,7 @@
 
 - **不要提交任何官方 logo、favicon、截图里的商标图**。仓库里出现品牌图片一律要求移除；图标在运行时抓取，缓存只落在用户本机。右键「自定义图标」弹窗里的「官方站点图标」也是运行时抓取，**不是让你把图片放进仓库**。
 - PR 里请注明该 URL 的验证日期与依据（官方文档 / 控制台登录页 / 站点实际页面）。平台停服、域名迁移、控制台改版，请直接改 URL 并在 PR 描述里写清楚。
-- 若页面其实是**门户页而非控制台**（如 `bigmodel.cn`、`hunyuan.tencent.com`），或已停服、另有海外站，请在 `internal/platforms/platforms.go` 的 `status` 映射里补运行时角标，并在两份 README 的「平台状态角标」表里写依据。角标是运行时派生的，**不许写进 `platforms.json` 的五个字段**。
+- 若页面其实是**门户页而非控制台**（如 `bigmodel.cn`、`hunyuan.tencent.com`），或已停服、另有海外站，请在 `internal/platforms/platforms.go` 的 `DefaultStatus` 映射里补运行时角标，并在两份 README 的「平台状态角标」表里写依据。角标是运行时派生的，**不许写进 `platforms.json` 的五个字段**。
 - 若新增/删除导致总数变化，同步更新 `README.md` 与 `README.en.md` 的「内置 32 家」及分组数量。
 - 提 PR 前本地校验：
 
@@ -82,6 +82,7 @@ python3 build/check.py
 
 ```
 [ ] go mod tidy && wails build 在本机（Windows 或 Ubuntu 22.04）通过
+[ ] go test ./... 通过（注册表权限受限的沙箱会自动跳过自启往返用例）
 [ ] python3 build/check.py 全绿
 [ ] 两份 locale 键集合一致，platforms.json 32 条 / 五字段 / id 唯一 / URL 均为 https 控制台
 [ ] 未新增任何品牌图片、favicon 或商标素材；自定义图标弹窗的小字免责声明仍在

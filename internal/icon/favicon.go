@@ -2,6 +2,7 @@ package icon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -45,7 +46,9 @@ func sniffMime(b []byte) string {
 	case len(b) >= 5 && strings.Contains(strings.ToLower(string(b[:min(len(b), 256)])), "<svg"):
 		return "image/svg+xml"
 	default:
-		return "image/x-icon"
+		// Unknown bytes (HTML error pages, JSON, etc.) are not an image. The
+		// caller rejects an empty MIME instead of caching junk as an icon.
+		return ""
 	}
 }
 
@@ -63,7 +66,9 @@ func SniffMime(b []byte) string { return sniffMime(b) }
 // icon" button in the custom-icon dialog uses this so a stale or missing icon
 // can always be retried without clearing the whole cache.
 func Refresh(p model.Platform) (string, error) {
-	_ = os.Remove(store.Path(faviconRel(p.ID)))
+	if err := os.Remove(store.Path(faviconRel(p.ID))); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("clear cached favicon for %s: %w", p.ID, err)
+	}
 	u, err := Favicon(p)
 	if err != nil {
 		return "", fmt.Errorf("refresh favicon for %s: %w", p.ID, err)
@@ -76,12 +81,21 @@ func Refresh(p model.Platform) (string, error) {
 // the caller then leaves IconData empty and the frontend draws a colour tile.
 func Favicon(p model.Platform) (string, error) {
 	if b := store.ReadBytes(faviconRel(p.ID)); len(b) > 0 {
-		return AnyDataURL(sniffMime(b), b), nil
+		if mime := sniffMime(b); mime != "" {
+			return AnyDataURL(mime, b), nil
+		}
+		// A junk entry cached by an older build: ignore it and refetch.
 	}
 
 	u, err := url.Parse(p.URL)
 	if err != nil {
 		return "", fmt.Errorf("parse platform URL %s: %w", p.ID, err)
+	}
+	// Resolve relative <link rel=icon href> values against the site root, not
+	// against a deep console path such as /qianfan/overview.
+	rootURL, err := url.Parse(u.Scheme + "://" + u.Host + "/")
+	if err != nil {
+		return "", fmt.Errorf("parse platform root %s: %w", p.ID, err)
 	}
 	root := u.Scheme + "://" + u.Host
 	candidates := []string{root + "/favicon.ico", root + "/favicon.png"}
@@ -94,8 +108,10 @@ func Favicon(p model.Platform) (string, error) {
 		for _, tag := range linkIconRE.FindAllString(string(body), 4) {
 			if m := hrefRE.FindStringSubmatch(tag); len(m) == 2 {
 				if href, err := url.Parse(m[1]); err == nil {
-					abs := u.ResolveReference(href).String()
-					candidates = append([]string{abs}, candidates...)
+					abs := rootURL.ResolveReference(href)
+					if abs.Scheme == "https" || abs.Scheme == "http" {
+						candidates = append([]string{abs.String()}, candidates...)
+					}
 				}
 			}
 		}

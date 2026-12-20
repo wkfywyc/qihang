@@ -241,6 +241,15 @@ select, input[type="text"], input[type="number"] {
   outline: none;
 }
 select:focus, input:focus { border-color: var(--accent); }
+/* Keep a visible keyboard focus ring even though mouse focus is border-only. */
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+.tile:focus-visible,
+.palette-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .note { color: var(--muted); font-size: 11.5px; margin: 8px 0 0; line-height: 1.6; }
 .disclaimer { color: #c9a227; }
 html[data-theme="light"] .disclaimer { color: #967316; }

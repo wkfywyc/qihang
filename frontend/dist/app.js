@@ -223,6 +223,9 @@ function makeTile(item, opts) {
   tile.className = 'tile';
   tile.dataset.id = item.id;
   tile.dataset.kind = opts.kind;
+  tile.tabIndex = 0;
+  tile.setAttribute('role', 'button');
+  tile.setAttribute('aria-label', item.name || item.id || '');
   tile.appendChild(iconNode(item, opts.color));
   const label = document.createElement('div');
   label.className = 'label';
@@ -241,9 +244,22 @@ function makeTile(item, opts) {
     badge.textContent = t(opts.statusKey);
     tile.appendChild(badge);
   }
-  tile.addEventListener('click', () => {
+  const activate = () => {
     if (Date.now() < state.suppressClickUntil || state.dragging) return;
     opts.onClick();
+  };
+  tile.addEventListener('click', activate);
+  tile.addEventListener('keydown', (e) => {
+    if (e.target !== tile) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      activate();
+    } else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+      e.preventDefault();
+      if (state.dragging) return;
+      const r = tile.getBoundingClientRect();
+      showContextMenu(r.left + 12, r.top + 12, opts.menu || []);
+    }
   });
   tile.addEventListener('contextmenu', (e) => {
     e.preventDefault();
@@ -257,6 +273,9 @@ function makeTile(item, opts) {
 function addTile(labelKey, handler) {
   const tile = document.createElement('div');
   tile.className = 'tile add-tile';
+  tile.tabIndex = 0;
+  tile.setAttribute('role', 'button');
+  tile.setAttribute('aria-label', t(labelKey));
   const plus = document.createElement('div');
   plus.className = 'plus';
   plus.textContent = '＋';
@@ -267,6 +286,13 @@ function addTile(labelKey, handler) {
   label.textContent = t(labelKey);
   tile.appendChild(label);
   tile.addEventListener('click', handler);
+  tile.addEventListener('keydown', (e) => {
+    if (e.target !== tile) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      handler();
+    }
+  });
   return tile;
 }
 
@@ -403,17 +429,23 @@ function closeModal() {
 function showModal(titleKey, fields, hintKey, onSubmit) {
   const layer = $('#modal-layer');
   layer.innerHTML = '';
+  const idPrefix = 'modal-field-' + (++modalSeq) + '-';
   const box = document.createElement('div');
   box.className = 'modal';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  box.setAttribute('aria-label', t(titleKey));
   const h = document.createElement('h3');
   h.textContent = t(titleKey);
   box.appendChild(h);
   const inputs = [];
-  fields.forEach((f) => {
+  fields.forEach((f, idx) => {
     const label = document.createElement('label');
     label.textContent = t(f.label);
+    label.htmlFor = idPrefix + idx;
     box.appendChild(label);
     const input = document.createElement('input');
+    input.id = idPrefix + idx;
     input.type = 'text';
     input.value = f.value || '';
     input.placeholder = f.placeholder ? t(f.placeholder) : '';
@@ -435,10 +467,16 @@ function showModal(titleKey, fields, hintKey, onSubmit) {
   const ok = document.createElement('button');
   ok.className = 'tool';
   ok.textContent = t('dialog.ok');
-  ok.addEventListener('click', () => {
-    onSubmit(inputs.map((i) => i.value));
-    closeModal();
-  });
+  let submitting = false;
+  const submit = () => {
+    if (submitting) return;
+    submitting = true;
+    Promise.resolve()
+      .then(() => onSubmit(inputs.map((i) => i.value)))
+      .then(() => { submitting = false; closeModal(); },
+        () => { submitting = false; }); // keep the modal open on validation errors
+  };
+  ok.addEventListener('click', submit);
   actions.appendChild(cancel);
   actions.appendChild(ok);
   box.appendChild(actions);
@@ -446,23 +484,33 @@ function showModal(titleKey, fields, hintKey, onSubmit) {
   layer.classList.remove('hidden');
   if (inputs[0]) { inputs[0].focus(); inputs[0].select(); }
   box.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') { ok.click(); }
-    if (e.key === 'Escape') { closeModal(); }
+    // Only an Enter on a text field submits; Enter on Cancel/OK keeps the
+    // browser's native button activation. Ignore IME composition confirms.
+    if (e.key === 'Enter' && !e.isComposing && e.target && e.target.tagName === 'INPUT') {
+      e.preventDefault();
+      submit();
+    }
+    if (e.key === 'Escape') {
+      e.stopPropagation(); // do not also close the settings drawer
+      closeModal();
+    }
   });
 }
+
+let modalSeq = 0;
 
 function promptRename(id, current) {
   showModal('dialog.rename.title',
     [{ label: 'dialog.rename.label', value: current }],
     null,
-    (v) => call('Rename', id, v[0]));
+    (v) => callStrict('Rename', id, v[0]));
 }
 
 function promptPlatformURL(p) {
   showModal('platforms.customUrl',
     [{ label: 'dialog.addPlatform.url', value: p.url }],
     'dialog.addPlatform.hint',
-    (v) => call('SetPlatformURL', p.id, v[0]));
+    (v) => callStrict('SetPlatformURL', p.id, v[0]));
 }
 
 function promptAddPlatform() {
@@ -473,7 +521,7 @@ function promptAddPlatform() {
       { label: 'dialog.addPlatform.color', value: '#4C8DFF' },
     ],
     'dialog.addPlatform.hint',
-    (v) => call('AddPlatform', v[0], v[1], v[2]));
+    (v) => callStrict('AddPlatform', v[0], v[1], v[2]));
 }
 
 /* ------------------------------------------------------ custom icon dialog */
@@ -826,9 +874,21 @@ function renderPaletteResults() {
     k.textContent = t(group === 'apps' ? 'tab.apps' : 'tab.platforms');
     row.appendChild(k);
     row.addEventListener('click', () => runPaletteItem(idx));
-    row.addEventListener('mouseenter', () => { state.paletteIndex = idx; });
+    row.addEventListener('mouseenter', () => {
+      state.paletteIndex = idx;
+      // Move the highlight with the pointer so Enter activates what the user
+      // is actually hovering.
+      host.querySelectorAll('.palette-item').forEach((el, i) => {
+        el.classList.toggle('active', i === idx);
+      });
+    });
     host.appendChild(row);
   });
+}
+
+function scrollPaletteActive() {
+  const active = document.querySelector('#palette-results .palette-item.active');
+  if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
 }
 
 function runPaletteItem(idx) {
@@ -938,6 +998,8 @@ function renderFloatOptions() {
     o.textContent = t(m.nameKey);
     sel.appendChild(o);
   });
+  const cur = state.floatAppearance;
+  sel.value = cur.follows ? FOLLOW_VALUE : cur.selected;
 }
 function paintFloatAppearance(d) {
   if (!d) return;
@@ -1101,7 +1163,7 @@ function quickToggleTheme() {
   const sp = specFor(state.appearance && state.appearance.selected);
   // Presets that lock light/dark must yield, or the ☾/☀ button looks broken.
   if (sp && (sp.theme === 'dark' || sp.theme === 'light')) {
-    commitAppearance('solid', state.appearance.alpha);
+    commitAppearance('solid', state.appearance.alphaOverride || 0);
   }
   applyTheme(next, next); // an explicit choice, no longer following the OS
 }
@@ -1138,14 +1200,33 @@ document.addEventListener('click', (e) => {
 
 /* ------------------------------------------------------------------ bindings */
 
+async function invoke(method, ...args) {
+  const api = window.go && window.go.main && window.go.main.App;
+  if (!api || typeof api[method] !== 'function') throw new Error('binding not ready');
+  return await api[method](...args);
+}
+
+function errorText(e) {
+  return (e && e.message) ? e.message : String(e);
+}
+
 async function call(method, ...args) {
   try {
-    const api = window.go && window.go.main && window.go.main.App;
-    if (!api || typeof api[method] !== 'function') throw new Error('binding not ready');
-    return await api[method](...args);
+    return await invoke(method, ...args);
   } catch (e) {
-    setStatus((e && e.message) ? e.message : String(e));
+    setStatus(errorText(e));
     return undefined;
+  }
+}
+
+// Same as call(), but rejects after reporting the error. Used where the
+// caller must keep UI state (a modal, a select) unchanged until Go succeeds.
+async function callStrict(method, ...args) {
+  try {
+    return await invoke(method, ...args);
+  } catch (e) {
+    setStatus(errorText(e));
+    throw e;
   }
 }
 
@@ -1175,14 +1256,22 @@ function bindUI() {
   $('#btn-windows').addEventListener('click', openDrawer);
 
   $('#lang-select').addEventListener('change', (e) => {
-    state.langPreference = e.target.value;
-    call('SetLang', e.target.value);
+    const previous = state.langPreference;
+    const next = e.target.value;
+    state.langPreference = next;
+    callStrict('SetLang', next).then(() => {}, () => {
+      // Failed to persist/apply: restore the authoritative preference.
+      state.langPreference = previous;
+      $('#lang-select').value = previous || '';
+    });
   });
   $('#theme-select').addEventListener('change', (e) => {
     applyTheme(e.target.value, effectiveFor(e.target.value));
   });
   $('#material-select').addEventListener('change', (e) => {
-    commitAppearance(e.target.value, state.appearance ? state.appearance.alpha : 0);
+    // Send the stored override (0 = use the new preset's own default), never
+    // the previous preset's resolved alpha.
+    commitAppearance(e.target.value, state.appearance ? (state.appearance.alphaOverride || 0) : 0);
   });
   $('#glass-alpha').addEventListener('input', (e) => {
     previewAlpha(Number(e.target.value) / 100);
@@ -1221,13 +1310,18 @@ function bindUI() {
       commitFloatAppearance(FOLLOW_VALUE, 0);
       return;
     }
-    commitFloatAppearance(key, state.floatAppearance ? state.floatAppearance.alpha : 0);
+    commitFloatAppearance(key, state.floatAppearance ? (state.floatAppearance.alphaOverride || 0) : 0);
   });
   $('#float-follow').addEventListener('change', (e) => {
     if (e.target.checked) commitFloatAppearance(FOLLOW_VALUE, 0);
-    else commitFloatAppearance(
-      state.floatAppearance ? state.floatAppearance.selected : 'solid',
-      state.floatAppearance ? state.floatAppearance.alpha : 0);
+    else {
+      const cur = state.floatAppearance;
+      // Breaking "follow" starts from the look currently on screen; a later
+      // material change still uses the stored override.
+      commitFloatAppearance(
+        cur ? cur.selected : 'solid',
+        cur ? (cur.follows ? cur.alpha : (cur.alphaOverride || 0)) : 0);
+    }
   });
   $('#float-glass-alpha').addEventListener('input', (e) => {
     previewFloatAlpha(Number(e.target.value) / 100);
@@ -1251,13 +1345,14 @@ function bindUI() {
   $('#btn-reset-platforms').addEventListener('click', () => call('ResetPlatforms'));
   $('#btn-copy-diag').addEventListener('click', copyDiagnostics);
   $('#btn-export-config').addEventListener('click', () => call('ExportConfig'));
-  $('#btn-import-config').addEventListener('click', () => call('ImportConfig').then(() => {
-    refreshMatches(); refreshBadges(); refreshHotkey();
-    refreshFloatTiles(); refreshFloatPosition();
-    call('GetPopupOverFullscreen').then((v) => {
-      if (v !== undefined) $('#popup-over-fullscreen').checked = !v;
-    });
-  }));
+  $('#btn-import-config').addEventListener('click', () => {
+    // ImportConfig resolves after a cancel too; only a rejected call (shown in
+    // the status bar) skips the reload, so the UI always mirrors Go on success.
+    callStrict('ImportConfig').then(async () => {
+      const b = await call('Bootstrap');
+      await refreshFromBootstrap(b);
+    }, () => {});
+  });
   $('#badge-platform').addEventListener('change', syncBadgeState);
   $('#btn-save-badge').addEventListener('click', saveBadge);
 
@@ -1267,10 +1362,12 @@ function bindUI() {
       e.preventDefault();
       state.paletteIndex = Math.max(0, Math.min(state.paletteIndex + 1, state.paletteItems.length - 1));
       renderPaletteResults();
+      scrollPaletteActive();
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       state.paletteIndex = Math.max(state.paletteIndex - 1, 0);
       renderPaletteResults();
+      scrollPaletteActive();
     } else if (e.key === 'Enter') {
       e.preventDefault();
       runPaletteItem(state.paletteIndex);
@@ -1379,8 +1476,14 @@ function bindEvents() {
   rt.EventsOn('lang:changed', (d) => {
     if (!d) return;
     state.lang = d.lang;
+    if (d.preference !== undefined) state.langPreference = d.preference || '';
     state.strings = d.strings || {};
     renderAll(); // full, instant re-translation including open dialogs
+    // Dynamic drawer labels (hotkey names, badge states, match reasons,
+    // composited note) are built from state, not data-i18n, so refresh them.
+    refreshHotkey();
+    refreshComposition();
+    if (state.drawerOpen) { refreshBadges(); refreshMatches(); }
   });
   rt.EventsOn('theme:changed', (d) => {
     if (!d) return;
@@ -1412,53 +1515,78 @@ function waitForRuntime() {
   });
 }
 
+// applyBootstrap installs Go's authoritative snapshot into the frontend state.
+// Shared by first paint and by the post-import reload so imported rules,
+// rule lists, language preference and flags can never leave stale UI behind.
+function applyBootstrap(b) {
+  if (!b) return;
+  state.lang = b.lang || state.lang;
+  state.langPreference = b.langPreference || '';
+  state.strings = b.strings || {};
+  state.apps = b.apps || [];
+  state.platforms = b.platforms || [];
+  state.categories = b.categories || [];
+  state.appDataDir = b.appDataDir || '';
+  state.extraKeywords = b.extraKeywords || [];
+  state.ruleCount = b.ruleCount || 0;
+  state.stats = {
+    lastScanAt: b.lastScanAt || 0,
+    lastScanMs: b.lastScanMs || 0,
+    sources: b.sources || {},
+    scanned: b.scanned || 0,
+  };
+  state.versions = {
+    version: b.version || '0.2.0',
+    goVersion: b.goVersion || '—',
+    wailsVersion: b.wailsVersion || 'v2',
+  };
+  state.icons = {};
+  state.platforms.forEach((p) => { if (p.iconData) state.icons[p.id] = p.iconData; });
+  state.apps.forEach((a) => { if (a.iconData) state.icons[a.id] = a.iconData; });
+}
+
+// refreshFromBootstrap reads every secondary setting in parallel instead of a
+// long chain of awaits, then repaints. Also used after ImportConfig.
+async function refreshFromBootstrap(b) {
+  if (!b) return;
+  applyBootstrap(b);
+  const eff = effectiveFor(b.theme || '');
+  applyTheme(b.theme || '', eff);
+  const [ap, fp, auto, floatAuto, popup] = await Promise.all([
+    call('GetAppearance', eff),
+    call('GetFloatAppearance', eff),
+    call('GetAutoStart'),
+    call('GetFloatAutoShow'),
+    call('GetPopupOverFullscreen'),
+  ]);
+  if (ap) paintAppearance(ap);
+  if (fp) paintFloatAppearance(fp);
+  $('#auto-start').checked = !!auto;
+  $('#float-auto-show').checked = !!floatAuto;
+  $('#popup-over-fullscreen').checked = !popup;
+  renderAll();
+  await Promise.all([
+    refreshFloatTiles(), refreshFloatPosition(), refreshHotkey(), refreshComposition(),
+  ]);
+  refreshWindows();
+  if (state.drawerOpen) { refreshMatches(); refreshBadges(); }
+}
+
 (async function init() {
   await waitForRuntime();
-  // Fetch the snapshot before wiring any handlers: otherwise a quick click
-  // during the await could be undone by the stale Bootstrap values below.
+  // Fetch the snapshot before wiring handlers, then paint immediately and fill
+  // in the secondary settings in parallel.
   const b = await call('Bootstrap');
   bindUI();
   bindEvents();
   if (b) {
-    state.lang = b.lang;
-    state.langPreference = b.langPreference || '';
-    state.strings = b.strings || {};
-    state.apps = b.apps || [];
-    state.platforms = b.platforms || [];
-    state.categories = b.categories || [];
-    state.appDataDir = b.appDataDir || '';
-    state.extraKeywords = b.extraKeywords || [];
-    state.ruleCount = b.ruleCount || 0;
-    state.stats = {
-      lastScanAt: b.lastScanAt || 0,
-      lastScanMs: b.lastScanMs || 0,
-      sources: b.sources || {},
-      scanned: b.scanned || 0,
-    };
-    state.versions = {
-      version: b.version || '0.2.0',
-      goVersion: b.goVersion || '—',
-      wailsVersion: b.wailsVersion || 'v2',
-    };
-    state.platforms.forEach((p) => { if (p.iconData) state.icons[p.id] = p.iconData; });
-    state.apps.forEach((a) => { if (a.iconData) state.icons[a.id] = a.iconData; });
+    applyBootstrap(b);
+    renderAll();
+  } else {
+    applyTheme('', effectiveFor(''));
+    renderAll();
   }
-  applyTheme(b ? b.theme || '' : '', effectiveFor(b ? b.theme || '' : ''));
-  const eff = effectiveFor(b ? b.theme || '' : '');
-  const ap = await call('GetAppearance', eff);
-  if (ap) paintAppearance(ap);
-  const fp = await call('GetFloatAppearance', eff);
-  if (fp) paintFloatAppearance(fp);
-  const auto = await call('GetAutoStart');
-  $('#auto-start').checked = !!auto;
-  $('#float-auto-show').checked = !!(await call('GetFloatAutoShow'));
-  $('#popup-over-fullscreen').checked = !(await call('GetPopupOverFullscreen'));
-  await refreshFloatTiles();
-  await refreshFloatPosition();
-  await refreshHotkey();
-  await refreshComposition();
-  renderAll();
-  refreshWindows();
+  await refreshFromBootstrap(b);
   if (window.matchMedia) {
     const mq = window.matchMedia('(prefers-color-scheme: dark)');
     const onChange = () => { if (!state.themePref) applyTheme('', effectiveFor('')); };

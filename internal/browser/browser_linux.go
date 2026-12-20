@@ -36,6 +36,7 @@ import "C"
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -55,7 +56,16 @@ var (
 	readyChans = map[string]chan unsafe.Pointer{}
 	closeMu    sync.Mutex
 	closeHooks = map[string]func(){}
+	windowSeq  atomic.Uint64
 )
+
+// windowToken gives every native window attempt a unique callback key. Using
+// the platform id itself would let a late destroy callback from an old window
+// (or a timed-out creation) claim the ready/close hook of a newer window that
+// happens to use the same id. C only treats this as an opaque string.
+func windowToken(id string) string {
+	return fmt.Sprintf("%s#%d", id, windowSeq.Add(1))
+}
 
 type nativeWindow struct {
 	ptr  unsafe.Pointer
@@ -160,6 +170,12 @@ func qihangGoWindowReady(win unsafe.Pointer, id *C.char) {
 	readyMu.Unlock()
 	if ch != nil {
 		ch <- win
+		return
+	}
+	// No waiter: the caller timed out between scheduling and creation. Close
+	// the orphan on the GTK main loop instead of leaving an unowned window.
+	if win != nil {
+		C.qihang_browser_close_async(win)
 	}
 }
 
@@ -176,18 +192,19 @@ func openPlatformWindow(p model.Platform, lang, theme string, backdrop Backdrop,
 	closeLabel := i18n.T(lang, "browser.close")
 
 	ch := make(chan unsafe.Pointer, 1)
+	token := windowToken(p.ID)
 	readyMu.Lock()
-	readyChans[p.ID] = ch
+	readyChans[token] = ch
 	readyMu.Unlock()
 	closeMu.Lock()
-	closeHooks[p.ID] = onClosed
+	closeHooks[token] = onClosed
 	closeMu.Unlock()
 
 	cTitle := C.CString(title)
 	cURL := C.CString(p.URL)
 	cBase := C.CString(p.URL)
 	cData := C.CString(UserDataDir())
-	cID := C.CString(p.ID)
+	cID := C.CString(token)
 	cExt := C.CString(extLabel)
 	cMin := C.CString(minLabel)
 	cClose := C.CString(closeLabel)
@@ -220,10 +237,10 @@ func openPlatformWindow(p model.Platform, lang, theme string, backdrop Backdrop,
 		return &nativeWindow{ptr: win, name: p.Name}, nil
 	case <-time.After(8 * time.Second):
 		readyMu.Lock()
-		delete(readyChans, p.ID)
+		delete(readyChans, token)
 		readyMu.Unlock()
 		closeMu.Lock()
-		delete(closeHooks, p.ID) // a stale hook could close a newer window
+		delete(closeHooks, token)
 		closeMu.Unlock()
 		return nil, fmt.Errorf("timed out creating WebKitGTK window")
 	}
@@ -246,18 +263,19 @@ func openFloatWindow(lang, theme string, backdrop Backdrop, url string, x, y int
 	closeLabel := i18n.T(lang, "browser.close")
 
 	ch := make(chan unsafe.Pointer, 1)
+	token := windowToken(FloatWindowID)
 	readyMu.Lock()
-	readyChans[FloatWindowID] = ch
+	readyChans[token] = ch
 	readyMu.Unlock()
 	closeMu.Lock()
-	closeHooks[FloatWindowID] = onClosed
+	closeHooks[token] = onClosed
 	closeMu.Unlock()
 
 	cTitle := C.CString(title)
 	cURL := C.CString(url)
 	cBase := C.CString(url)
 	cData := C.CString(UserDataDir())
-	cID := C.CString(FloatWindowID)
+	cID := C.CString(token)
 	cExt := C.CString(extLabel)
 	cMin := C.CString(minLabel)
 	cClose := C.CString(closeLabel)
@@ -286,10 +304,10 @@ func openFloatWindow(lang, theme string, backdrop Backdrop, url string, x, y int
 		return &nativeWindow{ptr: win, name: title}, nil
 	case <-time.After(8 * time.Second):
 		readyMu.Lock()
-		delete(readyChans, FloatWindowID)
+		delete(readyChans, token)
 		readyMu.Unlock()
 		closeMu.Lock()
-		delete(closeHooks, FloatWindowID)
+		delete(closeHooks, token)
 		closeMu.Unlock()
 		return nil, fmt.Errorf("timed out creating WebKitGTK mini window")
 	}

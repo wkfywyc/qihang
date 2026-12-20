@@ -93,7 +93,9 @@ app_go = ''
 for f in sorted(ROOT.glob('app*.go')):
     app_go += f.read_text(encoding='utf-8') + '\n'
 methods = set(re.findall(r'func \(a \*App\) ([A-Z]\w+)\(', app_go))
-calls = set(re.findall(r"call\('([A-Z]\w+)'", js))
+# call() reports errors in the status bar and resolves undefined; callStrict()
+# does the same but rejects so dialogs can stay open. Both bind to App methods.
+calls = set(re.findall(r"(?:call|callStrict)\('([A-Z]\w+)'", js))
 # runtime methods are not App bindings
 unbound = sorted(c for c in calls if c not in methods)
 if unbound:

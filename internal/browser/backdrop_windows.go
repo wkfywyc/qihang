@@ -143,6 +143,9 @@ func (w *nativeWindow) SetBackdrop(b Backdrop) {
 		pSetWindowComp.Call(uintptr(w.state.hwnd), uintptr(unsafe.Pointer(&data)))
 		return
 	}
+	stateMu.Lock()
+	theme := w.state.theme
+	stateMu.Unlock()
 	v := uint32(b)
 	if !applyDWMAttr(w.state.hwnd, dwmwaSystemBackdropType,
 		uintptr(unsafe.Pointer(&v)), unsafe.Sizeof(v)) {
@@ -155,7 +158,7 @@ func (w *nativeWindow) SetBackdrop(b Backdrop) {
 	// Acrylic on a light desktop, a light DWM frame would show through the
 	// transparent part of our bar regardless of the app's dark preference.
 	dark := int32(0)
-	if w.state.theme == "dark" {
+	if theme == "dark" {
 		dark = 1
 	}
 	applyDWMAttr(w.state.hwnd, dwmwaUseImmersiveDarkMode,
@@ -168,8 +171,11 @@ func (w *nativeWindow) refreshDWMDarkMode() {
 	if w.state == nil || !isWin11() {
 		return
 	}
+	stateMu.Lock()
+	theme := w.state.theme
+	stateMu.Unlock()
 	dark := int32(0)
-	if w.state.theme == "dark" {
+	if theme == "dark" {
 		dark = 1
 	}
 	applyDWMAttr(w.state.hwnd, dwmwaUseImmersiveDarkMode,

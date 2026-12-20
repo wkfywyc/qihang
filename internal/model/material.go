@@ -42,7 +42,12 @@ type AppearanceState struct {
 	Materials []MaterialSpec `json:"materials"`
 	Selected  string         `json:"selected"`
 	Alpha     float64        `json:"alpha"`
-	Effective string         `json:"effective"`
+	// AlphaOverride is the stored opacity override for this scope (0 = the
+	// selected preset's own default). Switching presets must send this value,
+	// not the resolved Alpha, otherwise a preset's default opacity would be
+	// persisted as an explicit override for the next preset.
+	AlphaOverride float64 `json:"alphaOverride"`
+	Effective     string  `json:"effective"`
 	// Scope is "main" or "float". Follows is true for the float scope when no
 	// independent look has been chosen, so the drawer can show it explicitly.
 	Scope   string `json:"scope"`

@@ -6,7 +6,9 @@ package launch
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os/exec"
+	"strings"
 	"time"
 
 	"qihang/internal/model"
@@ -70,10 +72,18 @@ func Open(a model.AppInfo) error {
 // Reveal shows the app file in the OS file manager.
 func Reveal(path string) error { return reveal(path) }
 
-// OpenExternal sends a URL to the system browser (the F4 escape hatch).
-func OpenExternal(url string) error {
-	if err := openExternal(url); err != nil {
-		return fmt.Errorf("open external %s: %w", url, err)
+// OpenExternal sends an http(s) URL to the system browser (the F4 escape
+// hatch). Other schemes are refused on purpose: a console page must not be
+// able to launch arbitrary registered protocol handlers (ms-msdt:, file:,
+// custom URI schemes) through ShellExecute/xdg-open.
+func OpenExternal(raw string) error {
+	raw = strings.TrimSpace(raw)
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return fmt.Errorf("open external: only http(s) URLs are allowed: %q", raw)
+	}
+	if err := openExternal(u.String()); err != nil {
+		return fmt.Errorf("open external %s: %w", raw, err)
 	}
 	return nil
 }

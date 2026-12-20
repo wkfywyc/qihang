@@ -37,6 +37,10 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
       - name: Resolve modules
         run: go mod tidy
+      - name: Run Go package tests
+        # Main-package tests query GDK for work-area/capability; the headless
+        # runner has no display, so cover cgo-free package logic here instead.
+        run: go test ./internal/...
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@${{ env.WAILS_VERSION }}
       - name: Build
@@ -89,6 +93,8 @@ jobs:
           echo "PKG_CONFIG_PATH=$RUNNER_TEMP/pkgconfig" >> "$GITHUB_ENV"
       - name: Resolve modules
         run: go mod tidy
+      - name: Run Go tests
+        run: go test ./...
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@${{ env.WAILS_VERSION }}
       - name: Build

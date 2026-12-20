@@ -10,6 +10,7 @@
 package browser
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"sort"
@@ -59,7 +60,12 @@ const (
 // Manager keeps one window per platform id: repeated clicks focus the existing
 // window instead of spawning duplicates.
 type Manager struct {
-	mu            sync.Mutex
+	mu sync.Mutex
+	// openMu serialises native window creation. Without it two fast clicks on
+	// the same tile could both pass the "not open yet" check and create two
+	// windows; on Linux the second creation would also overwrite the first
+	// window's ready/close callback slot keyed by platform id.
+	openMu        sync.Mutex
 	windows       map[string]NativeWindow
 	infos         map[string]model.WindowInfo
 	lang          string
@@ -208,17 +214,35 @@ func (m *Manager) FloatPosition() (int, int) {
 
 // Open focuses an existing window or creates a new frameless one.
 func (m *Manager) Open(p model.Platform) error {
+	m.openMu.Lock()
+	defer m.openMu.Unlock()
+
 	m.mu.Lock()
 	if w, ok := m.windows[p.ID]; ok {
 		m.mu.Unlock()
 		w.Focus()
 		return nil
 	}
-	theme, backdrop := m.theme, m.backdrop
+	lang, theme, backdrop := m.lang, m.theme, m.backdrop
 	m.mu.Unlock()
 
-	w, err := openPlatformWindow(p, m.lang, theme, backdrop, func() {
+	// created/closedEarly are guarded by m.mu. The callback fires on the native
+	// UI thread and keeps its own window identity: a late close callback from
+	// an older window must never delete a newer window registered under the
+	// same platform id.
+	var created NativeWindow
+	closedEarly := false
+	w, err := openPlatformWindow(p, lang, theme, backdrop, func() {
 		m.mu.Lock()
+		if created == nil {
+			closedEarly = true
+			m.mu.Unlock()
+			return
+		}
+		if m.windows[p.ID] != created {
+			m.mu.Unlock()
+			return
+		}
 		delete(m.windows, p.ID)
 		delete(m.infos, p.ID)
 		m.mu.Unlock()
@@ -229,12 +253,19 @@ func (m *Manager) Open(p model.Platform) error {
 	}
 
 	m.mu.Lock()
-	if existing, ok := m.windows[p.ID]; ok { // race between two rapid clicks
+	if closedEarly {
+		m.mu.Unlock()
+		return fmt.Errorf("window for %s closed before it was registered", p.ID)
+	}
+	// openMu makes this branch unreachable in practice; keep it defensive in
+	// case a future caller bypasses Open.
+	if existing, ok := m.windows[p.ID]; ok {
 		m.mu.Unlock()
 		w.Close()
 		existing.Focus()
 		return nil
 	}
+	created = w
 	m.windows[p.ID] = w
 	m.infos[p.ID] = model.WindowInfo{ID: p.ID, Name: p.Name, URL: p.URL}
 	m.mu.Unlock()
@@ -247,6 +278,9 @@ func (m *Manager) Open(p model.Platform) error {
 // registry but still flows through windows:changed, the tray, ApplyTheme and
 // ApplyLang exactly like the platform windows.
 func (m *Manager) OpenFloat() error {
+	m.openMu.Lock()
+	defer m.openMu.Unlock()
+
 	m.mu.Lock()
 	if w, ok := m.windows[FloatWindowID]; ok {
 		m.mu.Unlock()
@@ -261,8 +295,19 @@ func (m *Manager) OpenFloat() error {
 	if err != nil {
 		return fmt.Errorf("mini window assets: %w", err)
 	}
+	var created NativeWindow
+	closedEarly := false
 	w, err := openFloatWindow(lang, theme, backdrop, url, x, y, func() {
 		m.mu.Lock()
+		if created == nil {
+			closedEarly = true
+			m.mu.Unlock()
+			return
+		}
+		if m.windows[FloatWindowID] != created {
+			m.mu.Unlock()
+			return
+		}
 		delete(m.windows, FloatWindowID)
 		delete(m.infos, FloatWindowID)
 		m.mu.Unlock()
@@ -272,12 +317,17 @@ func (m *Manager) OpenFloat() error {
 		return fmt.Errorf("create mini window: %w", err)
 	}
 	m.mu.Lock()
+	if closedEarly {
+		m.mu.Unlock()
+		return fmt.Errorf("mini window closed before it was registered")
+	}
 	if existing, ok := m.windows[FloatWindowID]; ok {
 		m.mu.Unlock()
 		w.Close()
 		existing.Focus()
 		return nil
 	}
+	created = w
 	m.windows[FloatWindowID] = w
 	m.infos[FloatWindowID] = model.WindowInfo{
 		ID: FloatWindowID, Name: i18n.T(lang, "float.windowTitle"), URL: "",
@@ -386,21 +436,57 @@ func sameSite(a, b string) bool {
 	return ha != "" && ha == hb
 }
 
+// externalURLFromMessage parses the WebView2 web-message that NavigationGuard
+// sends for a cross-site popup. Only http(s) URLs are accepted; the host then
+// opens them through launch.OpenExternal, which applies the same allow-list.
+func externalURLFromMessage(message string) string {
+	var m struct {
+		Qihang string `json:"qihang"`
+		URL    string `json:"url"`
+	}
+	if err := json.Unmarshal([]byte(message), &m); err != nil || m.Qihang != "openExternal" {
+		return ""
+	}
+	u, err := url.Parse(strings.TrimSpace(m.URL))
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+		return ""
+	}
+	return u.String()
+}
+
 // NavigationGuard is injected into each platform window's document. It removes
 // target=_blank / window.open surprises before WebView2 or WebKitGTK can turn
-// them into a bare popup, and keeps OAuth popups usable via the ↗ button.
+// them into a bare popup. Same-site URLs navigate in place; cross-site http(s)
+// URLs are sent to the host (WebView2 via postMessage, WebKitGTK via its
+// decide-policy signal) and end up in the system browser. About/javascript
+// URLs are left to the engine; every other scheme is refused.
 const NavigationGuard = `(function(){
+  function postExternal(u){
+    try {
+      if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === 'function') {
+        window.chrome.webview.postMessage(JSON.stringify({ qihang: 'openExternal', url: u }));
+        return true;
+      }
+    } catch(e) {}
+    return false;
+  }
   function guard(u){
     if(!u || typeof u !== 'string') return true;
     try {
-      var base = location.href;
-      var same = (function(a,b){try{return new URL(a,base).hostname.replace(/^www\./,'') === new URL(b,base).hostname.replace(/^www\./,'')}catch(e){return false}})(u,base);
-      if(same){ location.href = u; return false; }
-    } catch(e) {}
-    return true; // cross-site: let the native decide-policy handler deal with it
+      var abs = new URL(u, location.href);
+      if(abs.protocol === 'about:' || abs.protocol === 'javascript:') return true;
+      var targetHost = abs.hostname.replace(/^www\./,'').toLowerCase();
+      var baseHost = new URL(location.href).hostname.replace(/^www\./,'').toLowerCase();
+      if(targetHost !== '' && targetHost === baseHost){ location.href = abs.href; return false; }
+      if(abs.protocol === 'http:' || abs.protocol === 'https:'){
+        if(postExternal(abs.href)) return false; // WebView2: open through Go host
+        return true; // WebKitGTK: let the native decide-policy handler route it
+      }
+      return false; // file:, ms-msdt:, custom schemes: refuse
+    } catch(e) { return false; }
   }
   var orig = window.open;
-  window.open = function(u){ if(guard(u) === false) return null; return orig.apply(window, arguments); };
+  window.open = function(u){ if(!guard(u)) return null; return orig.apply(window, arguments); };
   document.addEventListener('click', function(e){
     var a = e.target && e.target.closest ? e.target.closest('a[target="_blank"]') : null;
     if(a && a.href && guard(a.href) === false){ e.preventDefault(); }

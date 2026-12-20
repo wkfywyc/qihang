@@ -91,8 +91,10 @@ func WriteJSON(name string, v any) error {
 	return nil
 }
 
-// ReadJSON loads a JSON file. The bool result is true when the file was
-// missing/corrupt and the caller's default value should be written back.
+// ReadJSON loads a JSON file. The bool result is true only when the file is
+// missing or contains invalid JSON, i.e. when writing back the caller's
+// default value is safe. A read/I/O error (permissions, transient disk error)
+// returns (false, err): the caller must not overwrite a file it could not read.
 // It never overwrites a valid file, so manual edits are never lost on startup.
 func ReadJSON(name string, v any) (bool, error) {
 	p := Path(name)
@@ -101,7 +103,7 @@ func ReadJSON(name string, v any) (bool, error) {
 		return true, nil
 	}
 	if err != nil {
-		return true, fmt.Errorf("read %s: %w", name, err)
+		return false, fmt.Errorf("read %s: %w", name, err)
 	}
 	// Windows Notepad (and some editors) still save "UTF-8 with BOM". Go's
 	// JSON decoder rejects the BOM and the self-healing loader would silently

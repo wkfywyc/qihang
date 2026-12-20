@@ -60,10 +60,11 @@ wails build -platform linux/amd64  -o qihang        # Linux
 
 > **Go 版本**：Wails v2.10.2 的绑定生成器与 Go 1.23+ 不兼容（实测报 `internal error: package ... without types was imported from ...`）。请用 Go 1.22.x；本机为新版 Go 时可用 `GOTOOLCHAIN=go1.22.12 wails build ...` 自动切换。`proxy.golang.org` 不通时用 `GOPROXY=https://goproxy.cn,direct`。Ubuntu 24.04 只有 `webkit2gtk-4.1`，需建一个 `webkit2gtk-4.0.pc` 别名（CI 已自动处理，见 `.github/workflows/build.yml`）。
 
-零工具链的静态自校验：
+静态自校验（无需 Go 工具链）与 Go 单元测试：
 
 ```bash
 python3 build/check.py
+go test ./...
 ```
 
 ---
@@ -124,6 +125,8 @@ Wails v2 官方只支持单窗口（多窗口是 v3 的核心特性），与「�
 | `build-windows` | windows-latest | `qihang.exe` + Inno Setup 安装包 |
 | `build-linux` | ubuntu-latest | 单文件 `qihang` + AppImage + `.deb` |
 
+Windows 构建 job 在打包前执行完整 `go test ./...`，Linux job 执行 `go test ./internal/...`（无显示器环境不触发 GDK 查询）。
+
 仓库根目录的 `qihang.exe` 是随仓库提交的预编译二进制（`.gitignore` 用显式 `!/qihang.exe` 例外保留，其余 `*.exe` 被忽略）；`/build/bin/` 与 `/build/dist/` 下的产物不入库，由本地构建或 Actions 产出。
 
 ## 玻璃效果与系统要求
@@ -141,6 +144,7 @@ Wails v2 官方只支持单窗口（多窗口是 v3 的核心特性），与「�
 ## 已知限制
 
 - 内置窗口与系统浏览器 Cookie 不互通，各平台需在内置窗口重新登录一次（之后保持）。
+- 内置窗口里的跨站链接只把 `http(s)` 地址送往系统浏览器；`file:`、自定义 URI 等其它协议会被拒绝，避免误触本机协议处理器。
 - 平台图标依赖运行时抓取 favicon，可能失败或随站点改版变化；要稳定可用「从本地图片选择…」。
 - Windows 原生窗口层与 `go-webview2` 的耦合集中在 `internal/browser/browser_windows.go` 的 `newChromium()` 一个函数；Linux 固定 `webkit2gtk-4.0` 的 pkg-config 名。
 - 全屏静默依赖系统状态检测：Windows 用 `SHQueryUserNotificationState`——状态 3/4/6 无条件视为全屏或勿扰，状态 2 需前景窗口铺满所在显示器、样式不含标题栏且非本进程才算，调用失败时回退到同一前景判断；Linux 暂不判断全屏；Win10 实机表现仍待确认。

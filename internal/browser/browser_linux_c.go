@@ -123,7 +123,9 @@ static gboolean on_decide_policy(WebKitWebView *wv, WebKitPolicyDecision *decisi
     int action = qihangGoDecidePolicy((char *)uri, (char *)(base ? base : ""));
     webkit_policy_decision_ignore(decision);          // never spawn a bare popup
     if (action == 1) {
-        gtk_show_uri_on_window(GTK_WINDOW(data), uri, GDK_CURRENT_TIME, NULL);
+        // Route through Go so launch.OpenExternal can reject non-http(s)
+        // schemes before xdg-open/ShellExecute ever sees them.
+        qihangGoOpenExternal((char *)uri);
     } else if (action == 2) {
         webkit_web_view_load_uri(wv, uri);            // same-site: current window
     }

@@ -6,7 +6,7 @@ package main
 // This file holds the app-layer bindings plus the two callbacks consumed by
 // the loopback server in internal/browser/float_server.go. No login state,
 // cookies or account data ever travel over that channel: /api/state carries
-// the same sanitised snapshots the drawer already shows.
+// only the localized labels, the chosen float tiles and the float appearance.
 
 import (
 	"fmt"
@@ -27,11 +27,12 @@ func (a *App) floatState() any {
 	a.mu.RLock()
 	lang := a.lang
 	a.mu.RUnlock()
+	// Deliberately small: mini.js only reads lang/strings, the selected tiles
+	// and the float-scope appearance. The full app/platform lists would add
+	// every icon data URL to a payload polled every three seconds.
 	return map[string]any{
 		"strings":    i18n.Strings(lang),
 		"lang":       lang,
-		"apps":       a.appsSnapshot(),
-		"platforms":  a.platformsSnapshot(),
 		"tiles":      a.floatTiles(),
 		"appearance": a.appearanceState("float", a.currentEffective()),
 	}
@@ -100,17 +101,17 @@ func (a *App) registerFloatHooks() {
 // ToggleFloat shows the mini window, or closes it when already open.
 func (a *App) ToggleFloat() error {
 	if a.browsers == nil {
-		return fmt.Errorf("%s", i18n.T(a.lang, "err.float"))
+		return fmt.Errorf("%s", i18n.T(a.langNow(), "err.float"))
 	}
 	if a.browsers.HasFloat() {
 		a.browsers.CloseFloat()
-		a.emitStatus(i18n.T(a.lang, "status.floatHidden"))
+		a.emitStatus(i18n.T(a.langNow(), "status.floatHidden"))
 		return nil
 	}
 	if err := a.browsers.OpenFloat(); err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.float"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.float"), err)
 	}
-	a.emitStatus(i18n.T(a.lang, "status.floatShown"))
+	a.emitStatus(i18n.T(a.langNow(), "status.floatShown"))
 	return nil
 }
 
@@ -128,18 +129,22 @@ func (a *App) GetFloatAutoShow() bool {
 // It does not touch the OS login item; that is owned by autostart.Set.
 func (a *App) SetFloatAutoShow(enabled bool) error {
 	a.mu.Lock()
+	prev := a.cfg.FloatAutoShow
 	changed := a.cfg.FloatAutoShow != enabled
 	a.cfg.FloatAutoShow = enabled
 	a.mu.Unlock()
 	if changed {
 		if err := a.saveCfg(); err != nil {
+			a.mu.Lock()
+			a.cfg.FloatAutoShow = prev
+			a.mu.Unlock()
 			return err
 		}
 	}
 	if enabled {
-		a.emitStatus(i18n.T(a.lang, "status.floatAutoShowOn"))
+		a.emitStatus(i18n.T(a.langNow(), "status.floatAutoShowOn"))
 	} else {
-		a.emitStatus(i18n.T(a.lang, "status.floatAutoShowOff"))
+		a.emitStatus(i18n.T(a.langNow(), "status.floatAutoShowOff"))
 	}
 	return nil
 }
@@ -193,7 +198,7 @@ func (a *App) SetFloatTiles(ids []string) error {
 		a.mu.Unlock()
 		return err
 	}
-	a.emitStatus(i18n.T(a.lang, "settings.saved"))
+	a.emitStatus(i18n.T(a.langNow(), "settings.saved"))
 	return nil
 }
 

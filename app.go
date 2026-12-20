@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
@@ -49,7 +50,8 @@ type App struct {
 
 	mu            sync.RWMutex
 	visMu         sync.Mutex
-	visible       bool // workbench shown? guarded by visMu (runtime calls happen outside the lock)
+	visOp         sync.Mutex // serialises visibility flips with the runtime Show/Hide calls
+	visible       bool       // workbench shown? guarded by visMu (runtime calls happen outside the lock)
 	cfg           *model.Config
 	lang          string
 	theme         string // "" = follow system, "dark", "light"
@@ -76,68 +78,52 @@ func NewApp() *App {
 }
 
 func (a *App) startup(ctx context.Context) {
-	a.ctx = ctx
 	a.browsers = browser.NewManager(a.lang)
+	a.ctx = ctx
 	a.registerFloatHooks()
 
 	// 1) Self-healing load: a missing/corrupt config is rebuilt, a valid one is
 	//    never overwritten on startup.
 	var cfg model.Config
 	healed, err := store.ReadJSON(store.ConfigFile, &cfg)
-	if err != nil || healed {
+	var cfgErr error
+	switch {
+	case err != nil && !healed:
+		// The file exists but could not be read (permissions, transient I/O).
+		// Use defaults for this session, but never overwrite data we could not
+		// read: a later successful launch will load the intact file again.
 		a.cfg = model.NewConfig()
-		_ = store.WriteJSON(store.ConfigFile, a.cfg)
-	} else {
+		cfgErr = err
+	case err != nil || healed:
+		// Missing, or valid JSON syntax that does not decode into Config:
+		// safe to rebuild with defaults.
+		a.cfg = model.NewConfig()
+		if werr := store.WriteJSON(store.ConfigFile, a.cfg); werr != nil {
+			cfgErr = werr
+		}
+	default:
 		a.cfg = &cfg
-		if a.cfg.ManualApps == nil {
-			a.cfg.ManualApps = []model.AppInfo{}
-		}
-		if a.cfg.CustomPlatforms == nil {
-			a.cfg.CustomPlatforms = []model.Platform{}
-		}
-		if a.cfg.Hidden == nil {
-			a.cfg.Hidden = []string{}
-		}
-		if a.cfg.PlatformURLs == nil {
-			a.cfg.PlatformURLs = map[string]string{}
-		}
-		if a.cfg.Renames == nil {
-			a.cfg.Renames = map[string]string{}
-		}
-		if a.cfg.ExtraKeywords == nil {
-			a.cfg.ExtraKeywords = []string{}
-		}
-		if a.cfg.CustomIcons == nil {
-			a.cfg.CustomIcons = map[string]string{}
-		}
-		if a.cfg.AppOrder == nil {
-			a.cfg.AppOrder = []string{}
-		}
-		if a.cfg.PlatformOrder == nil {
-			a.cfg.PlatformOrder = []string{}
-		}
-		if a.cfg.FloatTiles == nil {
-			a.cfg.FloatTiles = []string{}
-		}
 	}
+	// Fill missing fields and normalise preferences in memory only; a valid
+	// config.json is never rewritten on startup.
+	normalizeConfig(a.cfg)
 	if a.cfg.Lang != "" {
-		a.lang = i18n.Resolve(a.cfg.Lang)
+		a.lang = a.cfg.Lang
 	}
+	// NewManager was created above with the OS-detected language. Replace the
+	// manager's cache with the language loaded from config.json so platform
+	// windows and the auto-shown mini window use the stored preference.
+	a.browsers.SetLang(a.lang)
 	// Old config files simply lack "theme": the zero value means follow system.
-	a.theme = normalizeTheme(a.cfg.Theme)
-	a.cfg.Theme = a.theme
-	// Same for the newer appearance fields: normalise in memory only, never
-	// rewrite a valid config.json on startup.
-	a.cfg.Material = model.NormalizeMaterial(a.cfg.Material)
-	a.cfg.GlassAlpha = model.ClampAlpha(a.cfg.GlassAlpha)
-	a.cfg.FloatMaterial = normalizeFloatMaterial(a.cfg.FloatMaterial)
-	a.cfg.FloatGlassAlpha = model.ClampAlpha(a.cfg.FloatGlassAlpha)
+	a.theme = a.cfg.Theme
 	// The stored flag is only a preference: the OS is the source of truth.
 	// If the user removed the login item by hand, heal the flag in memory.
 	if a.cfg.AutoStart && !autostart.Enabled() {
 		a.cfg.AutoStart = false
 	}
-	a.cfg.Hotkey = hotkey.Normalize(a.cfg.Hotkey)
+	if cfgErr != nil {
+		a.emitStatus(fmt.Sprintf("%s: %v", i18n.T(a.langNow(), "err.config"), cfgErr))
+	}
 	a.syncBackdrop()
 	// "Quiet in full-screen": poll for full-screen / do-not-disturb sessions
 	// and close the mini window when one begins (see app_quiet.go). The
@@ -154,7 +140,7 @@ func (a *App) startup(ctx context.Context) {
 	if err := a.applyHotkey(a.cfg.Hotkey); err != nil {
 		// A combo owned by another app must not break startup; report it and
 		// keep the stored value so the user can pick another in the drawer.
-		a.emitStatus(fmt.Sprintf("%s: %v", i18n.T(a.lang, "err.hotkey"), err))
+		a.emitStatus(fmt.Sprintf("%s: %v", i18n.T(a.langNow(), "err.hotkey"), err))
 	}
 	// Rules edited in the settings drawer must be live before the first scan.
 	discover.SetExtraKeywords(a.cfg.ExtraKeywords)
@@ -163,7 +149,7 @@ func (a *App) startup(ctx context.Context) {
 	}
 	if err := platforms.Ensure(); err != nil {
 		// Ensure failed: reporting "restored" here would hide the real error.
-		a.emitStatus(fmt.Sprintf("%s: %v", i18n.T(a.lang, "err.platforms"), err))
+		a.emitStatus(fmt.Sprintf("%s: %v", i18n.T(a.langNow(), "err.platforms"), err))
 	}
 	a.reloadPlatforms()
 
@@ -252,8 +238,6 @@ func (a *App) onSecondInstanceLaunch(data options.SecondInstanceData) {
 		a.setVisible(true)
 		return
 	}
-	runtime.WindowUnminimise(a.ctx)
-	runtime.Show(a.ctx)
 	a.setVisible(true)
 	// A second instance forwards --open <id> to the running workbench; the id
 	// is only looked up in the local platform list, never used as a URL.
@@ -269,6 +253,16 @@ func (a *App) emit(name string, payload any) {
 }
 
 func (a *App) emitStatus(s string) { a.emit(EvtStatus, s) }
+
+// langNow returns the current resolved UI language. Reads happen from
+// background goroutines (scan, icons, quiet watch) while SetLang may update
+// the language, so every read that is not already inside a.mu must go through
+// this helper.
+func (a *App) langNow() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.lang
+}
 
 // Snapshots are emitted outside the lock: a slice header is three words and
 // must never be read while a background scan replaces it.
@@ -297,6 +291,18 @@ func normalizeTheme(s string) string {
 	}
 }
 
+// normalizeLangPref maps a stored/requested language preference onto the only
+// forms the UI can represent: "" (follow system), "zh-CN" or "en". Anything
+// unknown falls back to English instead of being persisted as a dead value
+// that no drawer option can select.
+func normalizeLangPref(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	return i18n.Resolve(s)
+}
+
 // normalizeEffective resolves the concrete look handed to the native windows.
 func normalizeEffective(s string) string {
 	if strings.EqualFold(strings.TrimSpace(s), "light") {
@@ -305,10 +311,62 @@ func normalizeEffective(s string) string {
 	return "dark"
 }
 
+// normalizeConfig fills nil collections and normalises every persisted
+// preference in place. It is shared by startup (in memory only) and config
+// import (before writing), so both paths produce the same canonical shape.
+func normalizeConfig(cfg *model.Config) {
+	if cfg == nil {
+		return
+	}
+	if cfg.ManualApps == nil {
+		cfg.ManualApps = []model.AppInfo{}
+	}
+	if cfg.CustomPlatforms == nil {
+		cfg.CustomPlatforms = []model.Platform{}
+	}
+	if cfg.Hidden == nil {
+		cfg.Hidden = []string{}
+	}
+	if cfg.PlatformURLs == nil {
+		cfg.PlatformURLs = map[string]string{}
+	}
+	if cfg.Renames == nil {
+		cfg.Renames = map[string]string{}
+	}
+	if cfg.ExtraKeywords == nil {
+		cfg.ExtraKeywords = []string{}
+	}
+	if cfg.CustomIcons == nil {
+		cfg.CustomIcons = map[string]string{}
+	}
+	if cfg.PlatformStatuses == nil {
+		cfg.PlatformStatuses = map[string]string{}
+	}
+	if cfg.AppOrder == nil {
+		cfg.AppOrder = []string{}
+	}
+	if cfg.PlatformOrder == nil {
+		cfg.PlatformOrder = []string{}
+	}
+	if cfg.FloatTiles == nil {
+		cfg.FloatTiles = []string{}
+	}
+	cfg.Lang = normalizeLangPref(cfg.Lang)
+	cfg.Theme = normalizeTheme(cfg.Theme)
+	cfg.Material = model.NormalizeMaterial(cfg.Material)
+	cfg.GlassAlpha = model.ClampAlpha(cfg.GlassAlpha)
+	cfg.FloatMaterial = normalizeFloatMaterial(cfg.FloatMaterial)
+	cfg.FloatGlassAlpha = model.ClampAlpha(cfg.FloatGlassAlpha)
+	cfg.Hotkey = hotkey.Normalize(cfg.Hotkey)
+}
+
 func (a *App) saveCfg() error {
+	// Keep the read lock across the write. Mutators need the write lock, so a
+	// slow save can never race with a newer change and then persist a stale
+	// snapshot over it (the classic lost-update problem for config.json).
 	a.mu.RLock()
+	defer a.mu.RUnlock()
 	snapshot, lang := a.cfg.Clone(), a.lang
-	a.mu.RUnlock()
 	if err := store.WriteJSON(store.ConfigFile, snapshot); err != nil {
 		return fmt.Errorf("%s: %w", i18n.T(lang, "err.write"), err)
 	}
@@ -383,11 +441,11 @@ func (a *App) scanAsync(announce bool) {
 	a.scanning = true
 	a.mu.Unlock()
 
-	a.emitStatus(i18n.T(a.lang, "apps.scanning"))
+	a.emitStatus(i18n.T(a.langNow(), "apps.scanning"))
 	started := time.Now()
 	result, err := discover.Scan()
 	if err != nil {
-		a.emitStatus(fmt.Sprintf("%s: %v", i18n.T(a.lang, "err.scan"), err))
+		a.emitStatus(fmt.Sprintf("%s: %v", i18n.T(a.langNow(), "err.scan"), err))
 	} else {
 		src := map[string]int{}
 		for _, app := range result {
@@ -407,7 +465,7 @@ func (a *App) scanAsync(announce bool) {
 		a.emit(EvtApps, a.appsSnapshot())
 		a.emit(EvtStats, a.scanStats())
 		if announce {
-			a.emitStatus(i18n.Fmt(a.lang, "apps.scanned", "n", fmt.Sprint(len(result))))
+			a.emitStatus(i18n.Fmt(a.langNow(), "apps.scanned", "n", fmt.Sprint(len(result))))
 		}
 		go a.extractAppIcons()
 	}
@@ -439,7 +497,7 @@ func (a *App) extractAppIcons() {
 			byID[r.ID] = r.DataURL
 		}
 		if r.Err != nil {
-			a.emitStatus(fmt.Sprintf("%s (%s): %v", i18n.T(a.lang, "err.icon"), r.ID, r.Err))
+			a.emitStatus(fmt.Sprintf("%s (%s): %v", i18n.T(a.langNow(), "err.icon"), r.ID, r.Err))
 		}
 	}
 	if len(byID) == 0 {
@@ -562,26 +620,32 @@ func (a *App) GetStrings(lang string) map[string]string {
 // value is the raw preference: "" means "follow system" and must survive a
 // restart, so we never persist the resolved language in that case.
 func (a *App) SetLang(pref string) error {
-	p := strings.TrimSpace(pref)
-	if p != "" {
-		p = i18n.Resolve(p)
-	}
+	p := normalizeLangPref(pref)
 	a.mu.Lock()
-	a.lang = i18n.Resolve(p)
+	prevLang, prevCfgLang := a.lang, a.cfg.Lang
+	lang := i18n.Resolve(p)
+	a.lang = lang
 	a.cfg.Lang = p
 	a.mu.Unlock()
 	if err := a.saveCfg(); err != nil {
+		a.mu.Lock()
+		a.lang, a.cfg.Lang = prevLang, prevCfgLang
+		a.mu.Unlock()
 		return err
 	}
 	if a.browsers != nil {
-		a.browsers.SetLang(a.lang)
+		a.browsers.SetLang(lang)
 	}
 	a.mergeApps()
 	a.reloadPlatforms()
-	a.emit(EvtLang, map[string]any{"lang": a.lang, "strings": i18n.Strings(a.lang)})
+	a.emit(EvtLang, map[string]any{
+		"lang":       lang,
+		"strings":    i18n.Strings(lang),
+		"preference": p,
+	})
 	a.emit(EvtApps, a.appsSnapshot())
 	a.emit(EvtPlatforms, a.platformsSnapshot())
-	a.emitStatus(i18n.T(a.lang, "settings.saved"))
+	a.emitStatus(i18n.T(lang, "settings.saved"))
 	return nil
 }
 
@@ -595,6 +659,7 @@ func (a *App) SetTheme(preference, effective string) error {
 	eff := normalizeEffective(effective)
 
 	a.mu.Lock()
+	prevEff, prevTheme, prevCfgTheme := a.effective, a.theme, a.cfg.Theme
 	a.effective = eff
 	changed := a.cfg.Theme != pref
 	a.theme = pref
@@ -603,6 +668,12 @@ func (a *App) SetTheme(preference, effective string) error {
 
 	if changed {
 		if err := a.saveCfg(); err != nil {
+			a.mu.Lock()
+			a.effective, a.theme, a.cfg.Theme = prevEff, prevTheme, prevCfgTheme
+			a.mu.Unlock()
+			// Repaint the old palette so the UI does not keep showing a theme
+			// that failed to persist.
+			a.emitAppearance("main", prevEff)
 			return err
 		}
 	}
@@ -610,14 +681,14 @@ func (a *App) SetTheme(preference, effective string) error {
 	// the native title bars even when the system theme is light.
 	a.emitAppearance("main", eff)
 	if changed {
-		a.emitStatus(i18n.T(a.lang, "status.themeChanged"))
+		a.emitStatus(i18n.T(a.langNow(), "status.themeChanged"))
 	}
 	return nil
 }
 
 func (a *App) OpenDataDir() error {
 	if err := launch.OpenDataDir(); err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.external"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.external"), err)
 	}
 	return nil
 }
@@ -634,10 +705,10 @@ func (a *App) Rescan() error { go a.scanAsync(true); return nil }
 
 func (a *App) AddFiles() error {
 	p, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: i18n.T(a.lang, "apps.add"),
+		Title: i18n.T(a.langNow(), "apps.add"),
 	})
 	if err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.discover"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.discover"), err)
 	}
 	if p == "" {
 		return nil
@@ -671,7 +742,7 @@ func (a *App) AddDropped(paths []string) error {
 		a.mu.Unlock()
 	}
 	if added == 0 {
-		a.emitStatus(i18n.T(a.lang, "apps.duplicate"))
+		a.emitStatus(i18n.T(a.langNow(), "apps.duplicate"))
 		return nil
 	}
 	if err := a.saveCfg(); err != nil {
@@ -679,7 +750,7 @@ func (a *App) AddDropped(paths []string) error {
 	}
 	a.mergeApps()
 	a.emit(EvtApps, a.appsSnapshot())
-	a.emitStatus(i18n.Fmt(a.lang, "apps.added", "n", fmt.Sprint(added)))
+	a.emitStatus(i18n.Fmt(a.langNow(), "apps.added", "n", fmt.Sprint(added)))
 	go a.extractAppIcons()
 	return nil
 }
@@ -698,10 +769,10 @@ func (a *App) findApp(id string) (model.AppInfo, bool) {
 func (a *App) Launch(id string) error {
 	app, ok := a.findApp(id)
 	if !ok {
-		return fmt.Errorf("%s: %s", i18n.T(a.lang, "err.launch"), id)
+		return fmt.Errorf("%s: %s", i18n.T(a.langNow(), "err.launch"), id)
 	}
 	if err := launch.Open(app); err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "apps.launchFailed"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "apps.launchFailed"), err)
 	}
 	return nil
 }
@@ -709,10 +780,10 @@ func (a *App) Launch(id string) error {
 func (a *App) Reveal(id string) error {
 	app, ok := a.findApp(id)
 	if !ok {
-		return fmt.Errorf("%s: %s", i18n.T(a.lang, "apps.revealFailed"), id)
+		return fmt.Errorf("%s: %s", i18n.T(a.langNow(), "apps.revealFailed"), id)
 	}
 	if err := launch.Reveal(app.Path); err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "apps.revealFailed"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "apps.revealFailed"), err)
 	}
 	return nil
 }
@@ -732,7 +803,7 @@ func (a *App) Rename(id, name string) error {
 	a.reloadPlatforms()
 	a.emit(EvtApps, a.appsSnapshot())
 	a.emit(EvtPlatforms, a.platformsSnapshot())
-	a.emitStatus(i18n.T(a.lang, "apps.renamed"))
+	a.emitStatus(i18n.T(a.langNow(), "apps.renamed"))
 	return nil
 }
 
@@ -758,7 +829,7 @@ func (a *App) Remove(id string) error {
 	}
 	a.mergeApps()
 	a.emit(EvtApps, a.appsSnapshot())
-	a.emitStatus(i18n.T(a.lang, "apps.removed"))
+	a.emitStatus(i18n.T(a.langNow(), "apps.removed"))
 	return nil
 }
 
@@ -792,7 +863,7 @@ func (a *App) RestoreHidden() (int, error) {
 	}
 	a.mergeApps()
 	a.emit(EvtApps, a.appsSnapshot())
-	a.emitStatus(i18n.Fmt(a.lang, "apps.hiddenRestored", "n", fmt.Sprint(n)))
+	a.emitStatus(i18n.Fmt(a.langNow(), "apps.hiddenRestored", "n", fmt.Sprint(n)))
 	return n, nil
 }
 
@@ -833,10 +904,13 @@ func (a *App) GetPlatforms() []model.Platform {
 func (a *App) OpenPlatform(id string) error {
 	app, ok := a.findPlatform(id)
 	if !ok {
-		return fmt.Errorf("%s: %s", i18n.T(a.lang, "err.platforms"), id)
+		return fmt.Errorf("%s: %s", i18n.T(a.langNow(), "err.platforms"), id)
+	}
+	if a.browsers == nil {
+		return fmt.Errorf("%s: window manager not ready", i18n.T(a.langNow(), "err.browser"))
 	}
 	if err := a.browsers.Open(app); err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.browser"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.browser"), err)
 	}
 	return nil
 }
@@ -844,10 +918,10 @@ func (a *App) OpenPlatform(id string) error {
 func (a *App) OpenPlatformExternal(id string) error {
 	p, ok := a.findPlatform(id)
 	if !ok {
-		return fmt.Errorf("%s: %s", i18n.T(a.lang, "err.platforms"), id)
+		return fmt.Errorf("%s: %s", i18n.T(a.langNow(), "err.platforms"), id)
 	}
 	if err := launch.OpenExternal(p.URL); err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.external"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.external"), err)
 	}
 	return nil
 }
@@ -869,7 +943,7 @@ func (a *App) ReloadPlatforms() error {
 		return err // never claim success (or push stale data) after a failed load
 	}
 	a.emit(EvtPlatforms, a.platformsSnapshot())
-	a.emitStatus(i18n.T(a.lang, "platforms.saved"))
+	a.emitStatus(i18n.T(a.langNow(), "platforms.saved"))
 	go a.fetchFavicons()
 	return nil
 }
@@ -892,14 +966,14 @@ func (a *App) ResetPlatforms() error {
 	}
 	a.reloadPlatforms()
 	a.emit(EvtPlatforms, a.platformsSnapshot())
-	a.emitStatus(i18n.T(a.lang, "settings.resetDone"))
+	a.emitStatus(i18n.T(a.langNow(), "settings.resetDone"))
 	return nil
 }
 
 func (a *App) SetPlatformURL(id, raw string) error {
 	u, err := platforms.NormalizeURL(raw)
 	if err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.invalidUrl"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.invalidUrl"), err)
 	}
 	a.mu.Lock()
 	a.cfg.PlatformURLs[id] = u
@@ -909,18 +983,18 @@ func (a *App) SetPlatformURL(id, raw string) error {
 	}
 	a.reloadPlatforms()
 	a.emit(EvtPlatforms, a.platformsSnapshot())
-	a.emitStatus(i18n.T(a.lang, "platforms.saved"))
+	a.emitStatus(i18n.T(a.langNow(), "platforms.saved"))
 	return nil
 }
 
 func (a *App) AddPlatform(name, rawURL, color string) error {
 	u, err := platforms.NormalizeURL(rawURL)
 	if err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.invalidUrl"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.invalidUrl"), err)
 	}
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return fmt.Errorf("%s", i18n.T(a.lang, "dialog.invalid"))
+		return fmt.Errorf("%s", i18n.T(a.langNow(), "dialog.invalid"))
 	}
 	if !icon.IsValidHexColor(color) {
 		color = "#4C8DFF"
@@ -933,7 +1007,7 @@ func (a *App) AddPlatform(name, rawURL, color string) error {
 	for _, existing := range a.cfg.CustomPlatforms {
 		if existing.ID == p.ID || strings.EqualFold(existing.URL, p.URL) {
 			a.mu.Unlock()
-			return fmt.Errorf("%s", i18n.T(a.lang, "platforms.exists"))
+			return fmt.Errorf("%s", i18n.T(a.langNow(), "platforms.exists"))
 		}
 	}
 	a.cfg.CustomPlatforms = append(a.cfg.CustomPlatforms, p)
@@ -943,7 +1017,7 @@ func (a *App) AddPlatform(name, rawURL, color string) error {
 	}
 	a.reloadPlatforms()
 	a.emit(EvtPlatforms, a.platformsSnapshot())
-	a.emitStatus(i18n.Fmt(a.lang, "apps.added", "n", "1"))
+	a.emitStatus(i18n.Fmt(a.langNow(), "apps.added", "n", "1"))
 	go a.fetchFavicons()
 	return nil
 }
@@ -971,17 +1045,17 @@ func (a *App) SetOrder(kind string, ids []string) error {
 		a.cfg.PlatformOrder = clean
 	default:
 		a.mu.Unlock()
-		return fmt.Errorf("%s: unknown group %q", i18n.T(a.lang, "err.order"), kind)
+		return fmt.Errorf("%s: unknown group %q", i18n.T(a.langNow(), "err.order"), kind)
 	}
 	a.mu.Unlock()
 	if err := a.saveCfg(); err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.order"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.order"), err)
 	}
 	a.mergeApps()
 	a.reloadPlatforms()
 	a.emit(EvtApps, a.appsSnapshot())
 	a.emit(EvtPlatforms, a.platformsSnapshot())
-	a.emitStatus(i18n.T(a.lang, "status.orderSaved"))
+	a.emitStatus(i18n.T(a.langNow(), "status.orderSaved"))
 	return nil
 }
 
@@ -999,14 +1073,18 @@ func (a *App) SetExtraKeywords(list []string) error {
 		clean = append(clean, v)
 	}
 	a.mu.Lock()
+	prev := append([]string(nil), a.cfg.ExtraKeywords...)
 	a.cfg.ExtraKeywords = clean
 	a.mu.Unlock()
-	discover.SetExtraKeywords(clean)
 	if err := a.saveCfg(); err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.keyword"), err)
+		a.mu.Lock()
+		a.cfg.ExtraKeywords = prev
+		a.mu.Unlock()
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.keyword"), err)
 	}
+	discover.SetExtraKeywords(clean)
 	go a.scanAsync(true)
-	a.emitStatus(i18n.T(a.lang, "settings.saved"))
+	a.emitStatus(i18n.T(a.langNow(), "settings.saved"))
 	return nil
 }
 
@@ -1087,12 +1165,16 @@ func (a *App) Diagnostics() (model.Diagnostics, error) {
 // that is not overridden by a user-chosen icon.
 func (a *App) RefreshFavicons() error {
 	if err := icon.ClearFaviconCache(); err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.favicon"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.favicon"), err)
 	}
 	a.mu.Lock()
 	for i := range a.platforms {
-		if a.cfg.CustomIcons[a.platforms[i].ID] == "" {
+		id := a.platforms[i].ID
+		if a.cfg.CustomIcons[id] == "" {
 			a.platforms[i].IconData = ""
+			// Drop the stale in-memory copy too; otherwise a later
+			// reloadPlatforms could reapply an icon that was just cleared.
+			delete(a.icons, id)
 		}
 	}
 	snapshot := append([]model.Platform(nil), a.platforms...)
@@ -1113,7 +1195,7 @@ func (a *App) emitIconChange(id, dataURL string) {
 // lives in config.json (atomic write), never in the repository.
 func (a *App) setCustomIcon(id, dataURL string) error {
 	if id == "" || dataURL == "" {
-		return fmt.Errorf("%s: empty id or image", i18n.T(a.lang, "err.iconFile"))
+		return fmt.Errorf("%s: empty id or image", i18n.T(a.langNow(), "err.iconFile"))
 	}
 	a.mu.Lock()
 	if a.cfg.CustomIcons == nil {
@@ -1133,12 +1215,12 @@ func (a *App) setCustomIcon(id, dataURL string) error {
 	a.icons[id] = dataURL
 	a.mu.Unlock()
 	if err := a.saveCfg(); err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.write"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.write"), err)
 	}
 	a.emitIconChange(id, dataURL)
 	a.emit(EvtApps, a.appsSnapshot())
 	a.emit(EvtPlatforms, a.platformsSnapshot())
-	a.emitStatus(i18n.T(a.lang, "icon.saved"))
+	a.emitStatus(i18n.T(a.langNow(), "icon.saved"))
 	return nil
 }
 
@@ -1160,7 +1242,7 @@ func (a *App) ClearCustomIcon(id string) error {
 	delete(a.icons, id)
 	a.mu.Unlock()
 	if err := a.saveCfg(); err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.write"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.write"), err)
 	}
 	a.emitIconChange(id, "")
 	a.emit(EvtApps, a.appsSnapshot())
@@ -1175,14 +1257,22 @@ func (a *App) restoreDefaultIcon(id string) {
 			ID: app.ID, Path: app.Path, Hint: app.IconHint, Name: app.Name,
 		}})
 		if len(r) == 1 && r[0].DataURL != "" {
+			u := r[0].DataURL
 			a.mu.Lock()
 			if a.cfg.CustomIcons[id] != "" {
 				a.mu.Unlock()
 				return // a newer user choice wins over this stale restore
 			}
-			a.icons[id] = r[0].DataURL
+			a.icons[id] = u
+			for i := range a.apps {
+				if a.apps[i].ID == id {
+					a.apps[i].IconData = u
+					break
+				}
+			}
 			a.mu.Unlock()
-			a.emitIconChange(id, r[0].DataURL)
+			a.emitIconChange(id, u)
+			a.emit(EvtApps, a.appsSnapshot())
 		}
 		return
 	}
@@ -1194,8 +1284,15 @@ func (a *App) restoreDefaultIcon(id string) {
 				return
 			}
 			a.icons[id] = u
+			for i := range a.platforms {
+				if a.platforms[i].ID == id {
+					a.platforms[i].IconData = u
+					break
+				}
+			}
 			a.mu.Unlock()
 			a.emitIconChange(id, u)
+			a.emit(EvtPlatforms, a.platformsSnapshot())
 		}
 	}
 }
@@ -1208,7 +1305,7 @@ func (a *App) FetchOfficialIcon(id string) (string, error) {
 	if p, ok := a.findPlatform(id); ok {
 		u, err := icon.Refresh(p)
 		if err != nil {
-			return "", fmt.Errorf("%s: %w", i18n.T(a.lang, "icon.officialFailed"), err)
+			return "", fmt.Errorf("%s: %w", i18n.T(a.langNow(), "icon.officialFailed"), err)
 		}
 		if err := a.setCustomIcon(id, u); err != nil {
 			return "", err
@@ -1220,14 +1317,14 @@ func (a *App) FetchOfficialIcon(id string) (string, error) {
 			ID: app.ID, Path: app.Path, Hint: app.IconHint, Name: app.Name,
 		})
 		if r.DataURL == "" {
-			return "", fmt.Errorf("%s: %v", i18n.T(a.lang, "icon.officialFailed"), r.Err)
+			return "", fmt.Errorf("%s: %v", i18n.T(a.langNow(), "icon.officialFailed"), r.Err)
 		}
 		if err := a.setCustomIcon(id, r.DataURL); err != nil {
 			return "", err
 		}
 		return r.DataURL, nil
 	}
-	return "", fmt.Errorf("%s: %s", i18n.T(a.lang, "err.icon"), id)
+	return "", fmt.Errorf("%s: %s", i18n.T(a.langNow(), "err.icon"), id)
 }
 
 var allowedIconExt = map[string]string{
@@ -1246,7 +1343,19 @@ func imageDataURL(path string) (string, error) {
 	if !ok {
 		return "", errIconInvalid
 	}
-	b, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("read image: %w", err)
+	}
+	defer f.Close()
+	if st, err := f.Stat(); err != nil {
+		return "", fmt.Errorf("stat image: %w", err)
+	} else if st.Size() > 512<<10 {
+		return "", errIconTooBig
+	}
+	// Read at most limit+1 bytes: the stat above can race with a growing file,
+	// so never trust it as the only size check.
+	b, err := io.ReadAll(io.LimitReader(f, (512<<10)+1))
 	if err != nil {
 		return "", fmt.Errorf("read image: %w", err)
 	}
@@ -1263,10 +1372,10 @@ func imageDataURL(path string) (string, error) {
 // tile's icon. The file itself is never copied into the repository.
 func (a *App) PickIconFile(id string) (string, error) {
 	p, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: i18n.T(a.lang, "icon.fromFile"),
+		Title: i18n.T(a.langNow(), "icon.fromFile"),
 	})
 	if err != nil {
-		return "", fmt.Errorf("%s: %w", i18n.T(a.lang, "err.iconFile"), err)
+		return "", fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.iconFile"), err)
 	}
 	if p == "" {
 		return "", nil // cancelled
@@ -1277,7 +1386,7 @@ func (a *App) PickIconFile(id string) (string, error) {
 		if err == errIconTooBig {
 			key = "icon.tooLarge"
 		}
-		return "", fmt.Errorf("%s: %w", i18n.T(a.lang, key), err)
+		return "", fmt.Errorf("%s: %w", i18n.T(a.langNow(), key), err)
 	}
 	if err := a.setCustomIcon(id, u); err != nil {
 		return "", err

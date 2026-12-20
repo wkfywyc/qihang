@@ -89,6 +89,7 @@ function applyI18n() {
     close.setAttribute('aria-label', t('float.close'));
   }
   document.title = t('float.windowTitle');
+  document.documentElement.lang = (snap && snap.lang) || 'en';
 }
 
 function iconNode(item) {
@@ -106,7 +107,7 @@ function iconNode(item) {
   return box;
 }
 
-/* snap.tiles is owned by the app layer and always carries exactly four tiles:
+/* snap.tiles is owned by the app layer and carries up to four tiles:
    {id, name, iconData, color, act} with act "launch" or "openPlatform". */
 function renderTiles() {
   const host = $('#mini-grid');
@@ -140,7 +141,12 @@ async function send(action, id, dx, dy) {
   } catch (e) { /* status line is in the workbench; keep the mini window calm */ }
 }
 
+let refreshing = false;
 async function refresh(force) {
+  // One request in flight is enough; a slow response must never overlap a
+  // newer poll and overwrite fresher state with an older snapshot.
+  if (refreshing) return;
+  refreshing = true;
   try {
     const r = await fetch('/api/state', { cache: 'no-store' });
     if (!r.ok) return;
@@ -152,6 +158,7 @@ async function refresh(force) {
     paintAppearance(d.appearance);
     renderTiles();
   } catch (e) { /* loopback server starts with the window; retry on next tick */ }
+  finally { refreshing = false; }
 }
 
 $('#mini-close').addEventListener('click', () => send('close'));

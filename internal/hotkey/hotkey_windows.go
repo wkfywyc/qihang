@@ -51,8 +51,10 @@ type winMsg struct {
 }
 
 var (
-	mu       sync.Mutex
-	threadID uint32
+	opMu       sync.Mutex // serialises Start/Stop so two registrations cannot race
+	mu         sync.Mutex // guards threadID and activeDone
+	threadID   uint32
+	activeDone chan struct{}
 )
 
 func Supported() bool { return true }
@@ -102,7 +104,9 @@ func virtualKey(k string) (uintptr, error) {
 // RegisterHotKey (combo already taken by another app) is returned to the
 // caller, which keeps the previous config value instead of persisting a lie.
 func Start(c Combo, cb func()) error {
-	Stop()
+	opMu.Lock()
+	defer opMu.Unlock()
+	stopLocked()
 	vk, err := virtualKey(c.Key)
 	if err != nil {
 		return err
@@ -111,6 +115,8 @@ func Start(c Combo, cb func()) error {
 
 	ready := make(chan error, 1)
 	tid := make(chan uint32, 1)
+	started := make(chan struct{})
+	done := make(chan struct{})
 	go func() {
 		runtime.LockOSThread()
 		defer runtime.UnlockOSThread()
@@ -123,6 +129,10 @@ func Start(c Combo, cb func()) error {
 			return
 		}
 		ready <- nil
+		// Do not install the cleanup defer until Start has published our
+		// thread id; otherwise the goroutine could exit and clear nothing
+		// before Start stored a now-stale id.
+		<-started
 		defer func() {
 			pUnregisterHotKey.Call(0, hotkeyID)
 			mu.Lock()
@@ -130,6 +140,7 @@ func Start(c Combo, cb func()) error {
 				threadID = 0
 			}
 			mu.Unlock()
+			close(done)
 		}()
 
 		var msg winMsg
@@ -151,18 +162,33 @@ func Start(c Combo, cb func()) error {
 	}
 	mu.Lock()
 	threadID = <-tid
+	activeDone = done
 	mu.Unlock()
+	close(started)
 	return nil
 }
 
 // Stop ends the message loop by posting WM_QUIT to its thread id; the loop
-// unregisters the hotkey on the same thread, as the API requires.
+// unregisters the hotkey on the same thread, as the API requires. It waits
+// until that thread has really unregistered, so an immediate Start of the
+// same combo cannot fail with ERROR_HOTKEY_ALREADY_REGISTERED.
 func Stop() {
+	opMu.Lock()
+	defer opMu.Unlock()
+	stopLocked()
+}
+
+func stopLocked() {
 	mu.Lock()
 	id := threadID
+	done := activeDone
 	threadID = 0
+	activeDone = nil
 	mu.Unlock()
 	if id != 0 {
 		pPostThreadMessage.Call(uintptr(id), wmQuit, 0, 0)
+	}
+	if done != nil {
+		<-done
 	}
 }

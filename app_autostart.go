@@ -20,7 +20,7 @@ func (a *App) GetAutoStart() bool { return autostart.Enabled() }
 
 func (a *App) SetAutoStart(enabled bool) error {
 	if err := autostart.Set(enabled); err != nil {
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.autoStart"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.autoStart"), err)
 	}
 	a.mu.Lock()
 	changed := a.cfg.AutoStart != enabled
@@ -32,9 +32,9 @@ func (a *App) SetAutoStart(enabled bool) error {
 		}
 	}
 	if enabled {
-		a.emitStatus(i18n.T(a.lang, "status.autoStartOn"))
+		a.emitStatus(i18n.T(a.langNow(), "status.autoStartOn"))
 	} else {
-		a.emitStatus(i18n.T(a.lang, "status.autoStartOff"))
+		a.emitStatus(i18n.T(a.langNow(), "status.autoStartOff"))
 	}
 	return nil
 }

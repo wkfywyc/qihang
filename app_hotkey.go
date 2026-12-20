@@ -31,6 +31,8 @@ func (a *App) HotkeySupported() bool { return hotkey.Supported() }
 func (a *App) HotkeyOptions() []string { return hotkey.Allowed() }
 
 func (a *App) setVisible(v bool) {
+	a.visOp.Lock()
+	defer a.visOp.Unlock()
 	a.visMu.Lock()
 	a.visible = v
 	a.visMu.Unlock()
@@ -46,6 +48,8 @@ func (a *App) setVisible(v bool) {
 }
 
 func (a *App) toggleWorkbench() {
+	a.visOp.Lock()
+	defer a.visOp.Unlock()
 	a.visMu.Lock()
 	next := !a.visible
 	a.visible = next
@@ -83,14 +87,14 @@ func (a *App) applyHotkey(raw string) error {
 func (a *App) SetHotkey(combo string) error {
 	combo = strings.ToLower(strings.TrimSpace(combo))
 	if !hotkey.IsAllowed(combo) {
-		return fmt.Errorf("%s", i18n.T(a.lang, "err.hotkey"))
+		return fmt.Errorf("%s", i18n.T(a.langNow(), "err.hotkey"))
 	}
 	a.mu.RLock()
 	previous := a.cfg.Hotkey
 	a.mu.RUnlock()
 	if err := a.applyHotkey(combo); err != nil {
 		_ = a.applyHotkey(previous)
-		return fmt.Errorf("%s: %w", i18n.T(a.lang, "err.hotkey"), err)
+		return fmt.Errorf("%s: %w", i18n.T(a.langNow(), "err.hotkey"), err)
 	}
 	a.mu.Lock()
 	changed := a.cfg.Hotkey != combo
@@ -98,9 +102,15 @@ func (a *App) SetHotkey(combo string) error {
 	a.mu.Unlock()
 	if changed {
 		if err := a.saveCfg(); err != nil {
+			// Registration already succeeded, so undo it and restore the old
+			// in-memory value to keep config.json, memory and the OS in sync.
+			a.mu.Lock()
+			a.cfg.Hotkey = previous
+			a.mu.Unlock()
+			_ = a.applyHotkey(previous)
 			return err
 		}
 	}
-	a.emitStatus(i18n.T(a.lang, "status.hotkeyChanged"))
+	a.emitStatus(i18n.T(a.langNow(), "status.hotkeyChanged"))
 	return nil
 }

@@ -12,9 +12,12 @@ package browser
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"io/fs"
+	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"sync"
 	"time"
@@ -68,54 +71,129 @@ func FrontendURL() (string, error) {
 			serveErr = err
 			return
 		}
-		mux := http.NewServeMux()
-		mux.Handle("/", http.FileServer(http.FS(tree)))
-		mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodGet || state == nil {
-				http.Error(w, "unavailable", http.StatusServiceUnavailable)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			w.Header().Set("Cache-Control", "no-store")
-			_ = json.NewEncoder(w).Encode(state())
-		})
-		mux.HandleFunc("/api/action", func(w http.ResponseWriter, r *http.Request) {
-			if r.Method != http.MethodPost || action == nil {
-				http.Error(w, "unavailable", http.StatusServiceUnavailable)
-				return
-			}
-			var req struct {
-				Action string `json:"action"`
-				ID     string `json:"id"`
-				DX     int    `json:"dx"`
-				DY     int    `json:"dy"`
-			}
-			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
-				http.Error(w, "bad request", http.StatusBadRequest)
-				return
-			}
-			// Fixed verbs only: an untrusted local page never gets to name
-			// an arbitrary Go method or pass a URL.
-			switch req.Action {
-			case "launch", "openPlatform", "show", "hide", "toggle", "close",
-				"moveFloat", "moveFloatEnd":
-			default:
-				http.Error(w, "unknown action", http.StatusBadRequest)
-				return
-			}
-			if err := action(req.Action, strings.TrimSpace(req.ID), req.DX, req.DY); err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			w.Header().Set("Content-Type", "application/json; charset=utf-8")
-			_, _ = w.Write([]byte(`{"ok":true}`))
-		})
+		mux := newFloatMux(tree, state, action)
 		srv := &http.Server{
 			Handler:           mux,
 			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       10 * time.Second,
+			WriteTimeout:      10 * time.Second,
+			IdleTimeout:       30 * time.Second,
 		}
 		go func() { _ = srv.Serve(ln) }()
 		serveURL = "http://" + ln.Addr().String() + miniPage
 	})
 	return serveURL, serveErr
+}
+
+// newFloatMux builds the loopback-only handler. It is separate from
+// FrontendURL so the HTTP policy can be tested without opening a socket.
+//
+// Threat model: any local web page can try to reach 127.0.0.1:<random port>.
+// The handler therefore
+//   - rejects non-loopback Host headers (DNS rebinding),
+//   - requires application/json on POST /api/action (a CORS-simple
+//     text/plain POST is rejected; a cross-origin JSON POST needs a preflight
+//     this server never grants),
+//   - rejects a cross-origin Origin header,
+//   - accepts only the fixed action verbs and small request bodies.
+func newFloatMux(tree fs.FS, state func() any, action func(action, id string, dx, dy int) error) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/", http.FileServer(http.FS(tree)))
+	mux.HandleFunc("/api/state", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if state == nil {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_ = json.NewEncoder(w).Encode(state())
+	})
+	mux.HandleFunc("/api/action", func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.Header().Set("Allow", http.MethodPost)
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if action == nil {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		// Only real JSON requests: text/plain and form encodings are exactly
+		// what a cross-origin page can send without a CORS preflight.
+		mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || mt != "application/json" {
+			http.Error(w, "content type must be application/json", http.StatusUnsupportedMediaType)
+			return
+		}
+		if origin := r.Header.Get("Origin"); origin != "" && !sameOrigin(origin, r.Host) {
+			http.Error(w, "cross-origin request refused", http.StatusForbidden)
+			return
+		}
+		var req struct {
+			Action string `json:"action"`
+			ID     string `json:"id"`
+			DX     int    `json:"dx"`
+			DY     int    `json:"dy"`
+		}
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
+		if err := dec.Decode(&req); err != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		if err := dec.Decode(&struct{}{}); err != io.EOF {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		// Fixed verbs only: an untrusted local page never gets to name
+		// an arbitrary Go method or pass a URL.
+		switch req.Action {
+		case "launch", "openPlatform", "show", "hide", "toggle", "close",
+			"moveFloat", "moveFloatEnd":
+		default:
+			http.Error(w, "unknown action", http.StatusBadRequest)
+			return
+		}
+		if err := action(req.Action, strings.TrimSpace(req.ID), req.DX, req.DY); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackHost(r.Host) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func isLoopbackHost(hostport string) bool {
+	host := hostport
+	if h, _, err := net.SplitHostPort(hostport); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+func sameOrigin(origin, hostport string) bool {
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme != "http" || u.Host == "" {
+		return false
+	}
+	return strings.EqualFold(u.Host, hostport)
 }

@@ -56,12 +56,14 @@ func (a *App) floatLookLocked(mainKey string, mainAlpha float64) (key string, al
 func (a *App) appearanceState(scope, effective string) model.AppearanceState {
 	a.mu.RLock()
 	mainKey, mainAlpha := a.cfg.Material, a.cfg.GlassAlpha
+	override := a.cfg.GlassAlpha
 
 	eff := normalizeEffective(effective)
 	key, alpha := mainKey, mainAlpha
 	follows := false
 	if scope == "float" {
 		key, alpha, follows = a.floatLookLocked(mainKey, mainAlpha)
+		override = a.cfg.FloatGlassAlpha
 		// An independent opacity of 0 means "use the preset's own default"
 		// (ResolveMaterial treats a non-positive override that way).
 	}
@@ -77,13 +79,14 @@ func (a *App) appearanceState(scope, effective string) model.AppearanceState {
 		composited = browser.BackdropCapable() && spec.Frosted
 	}
 	return model.AppearanceState{
-		Materials:  model.Materials(),
-		Selected:   spec.Key,
-		Alpha:      shown,
-		Effective:  model.EffectiveTheme(spec, eff),
-		Scope:      scope,
-		Follows:    follows,
-		Composited: composited,
+		Materials:     model.Materials(),
+		Selected:      spec.Key,
+		Alpha:         shown,
+		AlphaOverride: override,
+		Effective:     model.EffectiveTheme(spec, eff),
+		Scope:         scope,
+		Follows:       follows,
+		Composited:    composited,
 	}
 }
 
@@ -104,6 +107,7 @@ func (a *App) SetAppearance(key string, alpha float64, effective string) error {
 	v := model.ClampAlpha(alpha)
 
 	a.mu.Lock()
+	prevKey, prevAlpha := a.cfg.Material, a.cfg.GlassAlpha
 	changed := a.cfg.Material != k || a.cfg.GlassAlpha != v
 	follows := a.cfg.FloatMaterial == autostart.FollowValue
 	a.cfg.Material = k
@@ -112,6 +116,13 @@ func (a *App) SetAppearance(key string, alpha float64, effective string) error {
 
 	if changed {
 		if err := a.saveCfg(); err != nil {
+			a.mu.Lock()
+			a.cfg.Material, a.cfg.GlassAlpha = prevKey, prevAlpha
+			a.mu.Unlock()
+			a.emitAppearance("main", effective)
+			if follows {
+				a.emitAppearance("float", effective)
+			}
 			return err
 		}
 	}
@@ -121,7 +132,7 @@ func (a *App) SetAppearance(key string, alpha float64, effective string) error {
 		a.emitAppearance("float", effective)
 	}
 	if changed {
-		a.emitStatus(i18n.T(a.lang, "status.appearanceChanged"))
+		a.emitStatus(i18n.T(a.langNow(), "status.appearanceChanged"))
 	}
 	return nil
 }
@@ -146,6 +157,7 @@ func (a *App) SetFloatAppearance(key string, alpha float64, effective string) er
 	}
 
 	a.mu.Lock()
+	prevKey, prevAlpha := a.cfg.FloatMaterial, a.cfg.FloatGlassAlpha
 	changed := a.cfg.FloatMaterial != k || a.cfg.FloatGlassAlpha != v
 	a.cfg.FloatMaterial = k
 	a.cfg.FloatGlassAlpha = v
@@ -153,6 +165,10 @@ func (a *App) SetFloatAppearance(key string, alpha float64, effective string) er
 
 	if changed {
 		if err := a.saveCfg(); err != nil {
+			a.mu.Lock()
+			a.cfg.FloatMaterial, a.cfg.FloatGlassAlpha = prevKey, prevAlpha
+			a.mu.Unlock()
+			a.emitAppearance("float", effective)
 			return err
 		}
 	}
@@ -160,7 +176,7 @@ func (a *App) SetFloatAppearance(key string, alpha float64, effective string) er
 	// Only the float scope is repainted; the workbench must not flicker.
 	a.emitAppearance("float", effective)
 	if changed {
-		a.emitStatus(i18n.T(a.lang, "status.floatAppearanceChanged"))
+		a.emitStatus(i18n.T(a.langNow(), "status.floatAppearanceChanged"))
 	}
 	return nil
 }
