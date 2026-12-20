@@ -16,7 +16,8 @@ func TestSameSite(t *testing.T) {
 	}{
 		{"https://www.example.com/a", "https://example.com/b", true},
 		{"https://console.example.com", "https://example.com", false},
-		{"https://example.com", "http://example.com", true}, // same host, policy uses host only
+		{"https://example.com", "http://example.com", false}, // scheme downgrade is not same-site
+		{"http://example.com", "http://www.example.com", true},
 		{"https://example.com", "https://other.example.com", false},
 		{"not a url", "https://example.com", false},
 		{"https://example.com", "", false},
@@ -36,6 +37,7 @@ func TestDecidePolicy(t *testing.T) {
 		{"https://www.example.com/x", "https://example.com/y", PolicyIgnoreSame},
 		{"https://console.example.com/x", "https://www.example.com/y", PolicyIgnoreExternal}, // subdomains are cross-site
 		{"https://console.example.com/x", "https://accounts.other.com/oauth", PolicyIgnoreExternal},
+		{"https://console.example.com/x", "http://console.example.com/y", PolicyIgnoreExternal}, // no plaintext downgrade
 		{"https://console.example.com/x", "about:blank", PolicyUse},
 		{"https://console.example.com/x", "javascript:void(0)", PolicyUse},
 		{"https://console.example.com/x", "", PolicyUse},
@@ -131,7 +133,8 @@ func TestFloatMuxLoopbackPolicy(t *testing.T) {
 		t.Fatalf("action got (%q, %q, %d, %d) calls=%d", gotAction, gotID, gotDX, gotDY, actionCalls)
 	}
 
-	// CORS-simple content types and cross-origin/missing-Origin JSON are refused.
+	// CORS-simple content types and cross-origin JSON are refused; requests
+	// without an Origin header (native WebView) remain allowed.
 	if rr := do(http.MethodPost, "/api/action", "127.0.0.1:4321", "text/plain", "", `{"action":"show"}`); rr.Code != http.StatusUnsupportedMediaType {
 		t.Fatalf("text/plain action: code=%d, want 415", rr.Code)
 	}
